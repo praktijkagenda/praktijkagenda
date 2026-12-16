@@ -43,6 +43,17 @@ body>*:not(#print){display:none!important}
 .r-notes{margin:4px 0;padding:4px 8px;border-left:3px solid #6e1f6e}.r-note{margin:3px 0}.r-note img{max-width:60mm;max-height:50mm;margin-top:4px}
 .r-ft{font-size:8pt;color:#555;margin-top:10px}
 #print .p-late{color:#b00}#print .p-ok{color:#060}
+.r-cover{text-align:center}
+.c-logo{width:62mm;margin:8mm auto 4mm;display:block}
+.c-t{font-size:34pt;letter-spacing:.04em;margin:0;border:3px solid #000;padding:4mm 0}
+.c-s{font-size:13pt;margin:3mm 0 8mm}
+.c-name{font-size:22pt;font-weight:700;margin:0 0 6mm}
+#print .c-tab{width:80%;margin:0 auto 4mm}#print .c-tab th{width:42%;background:#e6e6e6}
+.r-cover h2{text-align:left;width:80%;margin:6mm auto 2mm}
+.r-cover p{text-align:left;width:80%;margin:0 auto;font-size:9.5pt}
+.r-cover p.c-s{text-align:center;width:auto;font-size:13pt;margin:3mm 0 8mm}
+.c-sign{display:grid;grid-template-columns:1fr 2fr;gap:6mm;width:80%;margin:10mm auto 0;text-align:left}
+.c-sign div{border:1px solid #000;padding:3mm;min-height:24mm;font-size:9.5pt}
 @page{size:A4;margin:14mm}
 }
 </style>
@@ -687,6 +698,44 @@ function tArch(){
   <label class="field" style="max-width:420px"><span>Typ ter bevestiging de klasnaam: <b>${esc(S.cfg.klas)}</b></span><input id="delname" autocomplete="off"></label>
   <button id="delklas" style="margin-top:12px;border-color:var(--bad);color:var(--bad);font-weight:700">Klas definitief verwijderen</button></div>`;
 }
+
+function coverPage(sid,bl,logo){
+  const x=S.stud.find(y=>y.id===sid);
+  const st={aan:0,ziek:0,afw:0,geen:0,op:0,laat:0,niet:0};
+  bl.forEach(b=>{const e=E(b.id,sid);if(b.date>today())return;
+    if(!e||!e.submitted){st.niet++;return}
+    if(e.att==='ziek')st.ziek++;else if(e.att==='afwezig')st.afw++;else if(e.att==='geen')st.geen++;else{st.aan++;subDate(e)>b.date?st.laat++:st.op++}});
+  const done=bl.filter(b=>b.date<=today()).length;
+  const nEv=S.evals.filter(v=>v.released).length;
+  const nRf=Object.values(S.refl[sid]||{}).filter(r=>r.submitted).length;
+  const row=(k,v)=>`<tr><th>${k}</th><td>${v}</td></tr>`;
+  return`<section class="r-pg r-cover">
+  <img class="c-logo" src="${logo}" alt="Logo Githo Nijlen hout">
+  <h1 class="c-t">PRAKTIJKAGENDA</h1>
+  <p class="c-s">Githo Nijlen · Praktijk hout</p>
+  <div class="c-name">${esc(x.n)}</div>
+  <table class="c-tab">
+  ${row('Klas',`${esc(S.cfg.klas)} (${esc(S.cfg.graad)}de graad)`)}
+  ${row('Schooljaar',esc(S.cfg.jaar))}
+  ${row('Leerkracht',esc(S.cfg.lkr))}
+  ${row('E-mailadres leerling',esc(x.email))}
+  ${row('In de klas',`vanaf ${fd(x.since)}${x.left?` tot ${fd(x.left)} (vertrokken)`:''}`)}
+  </table>
+  <h2>Overzicht van het schooljaar</h2>
+  <table class="c-tab">
+  ${row('Praktijkmomenten',`${done}`)}
+  ${row('Aanwezig',`${st.aan} (waarvan ${st.op} logboek op tijd en ${st.laat} te laat ingediend)`)}
+  ${row('Ziek / afwezig / geen praktijkles',`${st.ziek} / ${st.afw} / ${st.geen}`)}
+  ${row('Logboek niet ingevuld',`${st.niet}`)}
+  ${row('Evaluaties (vrijgegeven)',`${nEv}`)}
+  ${row('Reflecties ingediend',`${nRf}`)}
+  </table>
+  <h2>Beoordeling</h2>
+  <p>Per evaluatiemoment drie scores op 20: <b>praktijk/project (70%)</b> en <b>attitude en vakattitude (20%)</b>, het gemiddelde van de scores op 10 per bewerking of onderdeel × 2, en <b>logboek (10%)</b>, de score op 10 van de leerkracht × 2 × het aandeel logboeken dat op tijd werd ingediend. Ziek, afwezig en geen praktijkles tellen niet mee. De zelfscore van de leerling (1 tot 5) telt niet mee in de punten.</p>
+  <div class="c-sign"><div>Datum<br><br>${stamp(Date.now()).split(' ')[0]}/${new Date().getFullYear()}</div><div>Handtekening leerkracht<br><br><br></div></div>
+  </section>`;
+}
+
 function report(sid){
   const x=S.stud.find(y=>y.id===sid);
   const logo=(document.querySelector('.hb .lg img')||{}).src||'';
@@ -705,7 +754,7 @@ function report(sid){
     <table><tr><th>Nr.</th><th>Onderdeel</th><th>Score</th></tr>${[...L.map(l=>[l.n,l.added]),...ATT.map(a=>[a[0]])].map(([n,ad])=>`<tr><td>${n}</td><td>${esc(NAME[n])}${ad?' (toegevoegd door leerkracht)':''}</td><td>${sc.items[n]??'–'}/10</td></tr>`).join('')}</table>
     </div>`};
   const sumRows=evs.map(v=>{const t=totals(v,sid);return`<tr><td>Evaluatie ${v.nr}</td><td>${v.blocks.filter(B).map(id=>B(id).dw)[0]||''}</td><td>${fmt(t.prak)}</td><td>${fmt(t.att)}</td><td>${fmt(t.log)}</td></tr>`}).join('');
-  return`<section class="r-pg">
+  return coverPage(sid,bl,logo)+`<section class="r-pg">
   <div class="r-hd"><img src="${logo}" alt=""><div><h1>PRAKTIJKAGENDA</h1><p>Leerkracht: ${esc(S.cfg.lkr)}</p></div><div class="r-kz"><b>${esc(x.n)}</b><br>Klas: ${esc(S.cfg.klas)}<br>Schooljaar: ${esc(S.cfg.jaar)}<br>${esc(x.email)}</div></div>
   <h2>Overzicht evaluaties</h2>
   ${sumRows?`<table><tr><th>Evaluatie</th><th>Periode</th><th>Praktijk /20</th><th>Attitude /20</th><th>Logboek /20</th></tr>${sumRows}</table>`:'<p>Geen evaluaties.</p>'}
