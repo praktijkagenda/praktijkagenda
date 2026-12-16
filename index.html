@@ -357,10 +357,8 @@ function logBlock(ev,sid,b){
   const e=E(b.id,sid);
   if(!e||!e.submitted)return b.date<today()?{p:0,t:'Niet ingevuld → 0'}:{p:undefined,t:'Nog in te vullen (tot middernacht)'};
   if(e.att!=='aanwezig')return{p:null,t:ATTL[e.att]+' · telt niet mee'};
-  if(subDate(e)>b.date)return{p:0,t:'Te laat ingediend → 0'};
-  const r=scOf(ev,sid).uitleg[b.id];
-  if(!r)return{p:undefined,t:'Uitleg nog beoordelen'};
-  return{p:1+UIT[r][1],t:`Uren ingevuld 1 + uitleg ${UIT[r][0].toLowerCase()} ${UIT[r][1]} = ${1+UIT[r][1]}/5`};
+  if(subDate(e)>b.date)return{p:0,t:'Te laat ingediend → telt als 0'};
+  return{p:1,t:'Op tijd ingediend ✓'};
 }
 function totals(ev,sid){
   const sc=scOf(ev,sid);
@@ -368,10 +366,12 @@ function totals(ev,sid){
   const av=ATT.map(a=>sc.items[a[0]]).filter(Boolean);
   const lb=ev.blocks.filter(B).map(id=>logBlock(ev,sid,B(id)).p);
   const cnt=lb.filter(p=>p!==null);
+  const ontime=cnt.filter(p=>p===1).length, lsc=sc.items[0]||null, pend=cnt.includes(undefined);
   const avg=a=>a.reduce((x,y)=>x+y,0)/a.length;
   return{prak:pv.length?avg(pv)*2:null,prakOk:pv.length===L.length&&L.length>0,
     att:av.length?avg(av)*2:null,attOk:av.length===ATT.length,
-    log:cnt.length&&!cnt.includes(undefined)?avg(cnt)*4:null,logOk:!cnt.includes(undefined)};
+    log:cnt.length&&!pend&&lsc?lsc*2*ontime/cnt.length:null,logOk:!pend&&(!cnt.length||!!lsc),
+    lsc,ontime,lcnt:cnt.length,pend};
 }
 
 
@@ -436,6 +436,7 @@ function sResult(v){
   const nt=S.notes.filter(n=>n.sid===sid&&v.blocks.includes(n.bid));
   return`<div class="res"><h3 style="font-size:20px">Evaluatie ${v.nr} · ${v.blocks.filter(B).map(id=>fd(B(id).date)).join(', ')}</h3>
   <div class="tot" style="margin-top:12px"><div><small>Praktijk</small><b>${fmt(t.prak)}/20</b></div><div><small>Attitude</small><b>${fmt(t.att)}/20</b></div><div><small>Logboek</small><b>${fmt(t.log)}/20</b></div></div>
+  ${t.lsc?`<p class="hint">Logboek: ${t.lsc}/10 × 2 × ${t.ontime} van ${t.lcnt} blokken op tijd = ${fmt(t.log)}/20</p>`:''}
   <details><summary style="cursor:pointer;font-weight:600">Scores per onderdeel</summary>
   ${[...L.map(l=>[l.n,l.added]),...ATT.map(a=>[a[0]])].map(([n,ad])=>`<div class="br"><span class="n">${n}</span><span>${esc(NAME[n])}${ad?'<span class="tag">toegevoegd door leerkracht</span>':''}</span><b>${sc.items[n]??'–'}/10</b></div>`).join('')}
   </details>
@@ -603,13 +604,15 @@ function tEval(){
   <div><div class="top"><h2>${esc(sname(sid))}</h2><span class="meta">Evaluatie ${ev.nr} · ${ev.blocks.filter(B).map(id=>fd(B(id).date)).join(', ')}</span></div>
   <div class="tot"><div><small>Praktijk (70%)</small><b>${fmt(t.prak)}/20</b><small>${t.prakOk?'':'nog niet alles gescoord'}</small></div><div><small>Attitude (20%)</small><b>${fmt(t.att)}/20</b><small>${t.attOk?'':'nog niet alles gescoord'}</small></div><div><small>Logboek (10%)</small><b>${fmt(t.log)}/20</b><small>${t.logOk?'':'nog niet volledig'}</small></div></div>
   <h3 class="sec">Logboek</h3>
-  ${ev.blocks.filter(B).map(id=>{const b=B(id),e=E(id,sid),r=logBlock(ev,sid,b);const rate=e&&e.submitted&&e.att==='aanwezig'&&subDate(e)<=b.date;
+  ${ev.blocks.filter(B).map(id=>{const b=B(id),e=E(id,sid),r=logBlock(ev,sid,b);
    return`<div class="lb"><b>${dag(b.date)} ${fd(b.date)}</b> · <span class="meta">${r.t}</span>
    ${e&&e.submitted&&e.att==='aanwezig'?`<details><summary style="cursor:pointer">Uren en uitleg bekijken (zelfscore ${e.score}/5)</summary><div class="two" style="margin-top:8px"><div class="sum">${hourList(e)}</div><p>${esc(e.uitleg)}</p></div></details>`:''}
-   ${rate?`<div class="seg" style="margin-top:8px">${Object.entries(UIT).map(([k,[l]])=>`<button ${ro?'disabled':''} data-uit="${id}|${k}" class="${sc.uitleg[id]===k?'on':''}" style="padding:0 12px">${l}</button>`).join('')}</div>`:''}</div>`}).join('')}
+   </div>`}).join('')}
+  ${t.lcnt?`<div class="br" style="grid-template-columns:minmax(0,1fr) auto;margin-top:8px"><span><b>Score logboek</b><small>Hoe volledig, gedetailleerd en verzorgd was het logboek in deze periode?</small></span>${seg(0)}</div>
+  <p class="hint">${t.pend?'<b>Nog niet alle blokken zijn ingevuld</b> (vandaag kan nog tot middernacht). De score wordt berekend zodra alles binnen is. ':''}${t.lsc&&!t.pend?`${t.lsc}/10 × 2 = ${t.lsc*2}/20 × ${t.ontime} van ${t.lcnt} blok${t.lcnt>1?'ken':''} op tijd = <b>${fmt(t.log)}/20</b>`:`Formule: score × 2 × (blokken op tijd ÷ blokken die meetellen). Nu ${t.ontime} van ${t.lcnt} op tijd.`}</p>`:'<p class="hint">Geen blokken die meetellen voor het logboek (bv. alles ziek).</p>'}
   <h3 class="sec">Bewerkingen (score op 10)</h3>
   ${L.length?'':'<p class="hint">Deze leerling duidde geen bewerkingen aan in deze periode.</p>'}
-  ${L.map(l=>`<div class="br"><span class="n">${l.n}</span><span>${esc(NAME[l.n])}${l.added?'<span class="tag">toegevoegd door leerkracht</span>':''}<small>${l.added?'niet aangeduid door leerling':l.hrs+' lesuur'+(l.hrs>1?'en':'')+zs(l)}</small></span>${seg(l.n)}${l.added&&!ro?`<button class="x" data-unadd="${l.n}" aria-label="Verwijderen">✕</button>`:''}</div>`).join('')}
+  ${L.map(l=>`<div class="br"><span class="n">${l.n}</span><span>${esc(NAME[l.n])}${l.added?'<span class="tag">toegevoegd door leerkracht</span>':''}<small>${l.added?'niet aangeduid door leerling':l.hrs+(l.hrs>1?' lesuren':' lesuur')+zs(l)}</small></span>${seg(l.n)}${l.added&&!ro?`<button class="x" data-unadd="${l.n}" aria-label="Verwijderen">✕</button>`:''}</div>`).join('')}
   ${ro?'':`<div class="row" style="margin-top:10px"><label>Vergeten bewerking toevoegen<select id="addb"><option value="">Kies…</option>${missing.map(b=>`<option value="${b[1]}">${b[1]}. ${esc(b[2])}</option>`).join('')}</select></label></div>`}
   <h3 class="sec">Attitude en vakattitude</h3>
   ${ATT.map(([n,l])=>`<div class="br"><span class="n">${n}</span><span>${esc(l)}</span>${seg(n)}</div>`).join('')}
@@ -698,7 +701,7 @@ function report(sid){
     return`<div class="r-blk">${head}<p><b>Werkstuk(ken):</b> ${e.ws.map(esc).join(', ')} · <b>Zelfscore:</b> ${e.score}/5 (${SCALE[e.score-1]?SCALE[e.score-1][1]:''})</p>${hourList(e)}<p class="r-uit">${esc(e.uitleg)}</p>${noteP(b.id)}</div>`};
   const evH=v=>{const t=totals(v,sid),sc=scOf(v,sid),L=lines(v,sid);const nt=S.notes.filter(n=>n.sid===sid&&v.blocks.includes(n.bid));
     return`<div class="r-ev"><h4>Evaluatie ${v.nr} · ${v.blocks.filter(B).map(id=>fd(B(id).date)).join(', ')}${v.released?'':' (niet vrijgegeven)'}</h4>
-    <table><tr><th>Praktijk (70%)</th><th>Attitude (20%)</th><th>Logboek (10%)</th></tr><tr><td>${fmt(t.prak)}/20</td><td>${fmt(t.att)}/20</td><td>${fmt(t.log)}/20</td></tr></table>
+    <table><tr><th>Praktijk (70%)</th><th>Attitude (20%)</th><th>Logboek (10%)</th></tr><tr><td>${fmt(t.prak)}/20</td><td>${fmt(t.att)}/20</td><td>${fmt(t.log)}/20${t.lsc?` <small>(${t.lsc}/10, ${t.ontime}/${t.lcnt} op tijd)</small>`:''}</td></tr></table>
     <table><tr><th>Nr.</th><th>Onderdeel</th><th>Score</th></tr>${[...L.map(l=>[l.n,l.added]),...ATT.map(a=>[a[0]])].map(([n,ad])=>`<tr><td>${n}</td><td>${esc(NAME[n])}${ad?' (toegevoegd door leerkracht)':''}</td><td>${sc.items[n]??'–'}/10</td></tr>`).join('')}</table>
     </div>`};
   const sumRows=evs.map(v=>{const t=totals(v,sid);return`<tr><td>Evaluatie ${v.nr}</td><td>${v.blocks.filter(B).map(id=>B(id).dw)[0]||''}</td><td>${fmt(t.prak)}</td><td>${fmt(t.att)}</td><td>${fmt(t.log)}</td></tr>`}).join('');
