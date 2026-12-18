@@ -562,19 +562,47 @@ function tView(){
   $('#app').innerHTML=`<div class="tabs">${TABS.map(([k,l])=>`<button data-tab="${k}" class="${k===tab?'on':''}">${l}</button>`).join('')}</div>${body}`;
 }
 function monday(s){const d=pd(s);const k=(d.getDay()+6)%7;d.setDate(d.getDate()-k);return iso(d)}
+function weekDates(wk){return[0,1,2,3,4].map(i=>{const d=pd(wk);d.setDate(d.getDate()+i);return iso(d)})}
+function addDays(x,n){const d=pd(x);d.setDate(d.getDate()+n);return iso(d)}
+function getRooster(){if(K&&K.rooster&&typeof K.rooster==='object'&&Object.keys(K.rooster).length)return K.rooster;try{return JSON.parse(localStorage.getItem('pa-rooster-'+K.id)||'{}')}catch(e){return{}}}
+function hasRooster(){const r=getRooster();return Object.keys(r).some(k=>+r[k]>0)}
+function preFromRooster(wk){const r=getRooster(),o={};weekDates(wk).forEach((d,i)=>{const h=+r[i+1];if(h>0)o[d]=h});return o}
+function preFromPrev(wk){const o={};weekDates(wk).forEach(d=>{const p=S.blocks.find(b=>b.date===addDays(d,-7));if(p)o[d]=p.h});return o}
+function roosterTxt(){const r=getRooster();return[1,2,3,4,5].filter(i=>+r[i]>0).map(i=>DAYS[i].slice(0,2)+' '+r[i]+'u').join(', ')}
+function blockLocked(id){return Object.values(S.d).some(x=>x[id]&&x[id].at)}
 function tBlok(){
   const wk=view.wk||monday(today());
-  const dates=[0,1,2,3,4].map(i=>{const d=pd(wk);d.setDate(d.getDate()+i);return iso(d)});
-  return`<div class="panel"><h3 style="font-size:22px">Praktijkblokken aanmaken</h3><p class="hint">Duid de dagen aan waarop er praktijk is. Ze verschijnen meteen bij alle leerlingen, ook bij wie ziek is.</p>
+  const dates=weekDates(wk);
+  const pre=(view.pre&&view.pre.wk===wk)?view.pre.map:preFromRooster(wk);
+  const r=getRooster(),hasR=hasRooster();
+  const mw=view.multi;
+  let weeks=[];
+  if(mw){let w=mw.from;while(w<=mw.to&&weeks.length<45){weeks.push(w);w=addDays(w,7)}}
+  return`<div class="panel"><h3 style="font-size:22px">Praktijkblokken voor één week</h3><p class="hint">Duid de dagen aan waarop er praktijk is. Ze verschijnen meteen bij alle leerlingen, ook bij wie ziek is.${hasR?' De dagen van je vast rooster staan al ingevuld.':''}</p>
   <div class="row" style="margin-top:12px"><label>Week van (maandag)<input type="date" id="wk" value="${wk}"></label>
-  <label>Periode<select id="dw">${['DW1','DW2','DW3','DW4'].map(x=>`<option ${x===(S.dw||'DW1')?'selected':''}>${x}</option>`).join('')}</select></label></div><p class="hint">De periode blijft staan tot je ze zelf verandert.</p>
-  <div class="days">${dates.map((d,i)=>{const ex=S.blocks.find(b=>b.date===d);return`<label><span><input type="checkbox" data-day="${d}" ${ex?'checked disabled':''}> ${DAYS[i+1]} ${fd(d)}</span>${ex?`<small>Bestaat al (${ex.h}u)</small>`:`<span>Uren <input type="number" min="1" max="8" value="4" data-hrs="${d}" aria-label="Aantal uren"></span>`}</label>`}).join('')}</div>
-  <button class="pri" id="mk">Blokken aanmaken</button></div>
+  <label>Periode<select id="dw">${['DW1','DW2','DW3','DW4'].map(x=>`<option ${x===(S.dw||'DW1')?'selected':''}>${x}</option>`).join('')}</select></label></div>
+  <div class="acts" style="margin-top:12px"><button id="ro-fill" ${hasR?'':'disabled title="Stel eerst een vast weekrooster in"'}>Vast rooster invullen</button><button id="prev-fill">Zelfde als vorige week</button><button id="clear-fill">Alles leegmaken</button></div>
+  <div class="days">${dates.map((d,i)=>{const ex=S.blocks.find(b=>b.date===d);return`<label><span><input type="checkbox" data-day="${d}" ${ex||pre[d]?'checked':''} ${ex?'disabled':''}> ${DAYS[i+1]} ${fd(d)}</span>${ex?`<small>Bestaat al (${ex.h}u)</small>`:`<span>Uren <input type="number" min="1" max="8" value="${pre[d]||4}" data-hrs="${d}" aria-label="Aantal uren"></span>`}</label>`}).join('')}</div>
+  <button class="pri" id="mk">Blokken aanmaken</button>
+  <p class="hint">De periode blijft staan tot je ze zelf verandert.</p></div>
+
+  <div class="panel" style="margin-top:18px"><h3 style="font-size:22px">Vast weekrooster</h3><p class="hint">Stel één keer in hoeveel uur praktijk deze klas elke dag heeft. Laat leeg of zet 0 voor geen praktijk.${hasR?` Nu: <b>${roosterTxt()}</b>.`:''}</p>
+  <div class="row" style="margin-top:10px">${[1,2,3,4,5].map(i=>`<label>${DAYS[i]}<input type="number" min="0" max="8" data-ro="${i}" value="${+r[i]>0?r[i]:''}" style="width:90px"></label>`).join('')}<button class="pri" id="ro-save">Rooster opslaan</button></div></div>
+
+  <div class="panel" style="margin-top:18px"><h3 style="font-size:22px">Meerdere weken tegelijk</h3><p class="hint">Maakt blokken aan volgens je vast weekrooster, in periode <b>${S.dw||'DW1'}</b>. Vink weken met een vakantie of uitstap uit. Dagen die al bestaan, worden overgeslagen.</p>
+  ${hasR?`<div class="row" style="margin-top:10px"><label>Van week<input type="date" id="mwf" value="${mw?mw.from:addDays(monday(today()),7)}"></label><label>Tot en met week<input type="date" id="mwt" value="${mw?mw.to:addDays(monday(today()),42)}"></label><button id="mw-show">Weken tonen</button></div>
+  ${mw?`<div style="margin-top:12px">${weeks.map(w=>{const dd=weekDates(w);const plan=dd.map((d,i)=>[d,+r[i+1]]).filter(x=>x[1]>0);const ex=plan.filter(x=>S.blocks.some(b=>b.date===x[0])).length;const todo=plan.length-ex;
+    return`<label class="chk" style="margin-top:6px"><input type="checkbox" data-mw="${w}" ${todo?'checked':'disabled'}><span>Week van ${fd(w)} · ${plan.map(x=>DAYS[pd(x[0]).getDay()].slice(0,2)+' '+x[1]+'u').join(', ')}${ex?` <span class="meta">(${ex} bestaat al)</span>`:''}</span></label>`}).join('')}
+  <button class="pri" id="mw-make" style="margin-top:12px">Blokken aanmaken voor aangevinkte weken</button></div>`:''}`:'<p class="hint"><b>Stel eerst hierboven een vast weekrooster in.</b></p>'}</div>
+
   <h3 class="sec">Alle praktijkblokken</h3>
-  <table class="grid"><thead><tr><th>Datum</th><th>Dag</th><th>Uren</th><th>Periode</th><th>Ingediend</th><th></th></tr></thead><tbody>
-  ${blocksSorted().reverse().map(b=>{const n=STUD.filter(([s])=>{const e=E(b.id,s);return e&&e.submitted}).length;const any=Object.values(S.d).some(x=>x[b.id]);const inEv=S.evals.some(v=>v.blocks.includes(b.id));
-   return`<tr><td>${fd(b.date)}</td><td>${dag(b.date)}</td><td>${b.h}</td><td>${b.dw}</td><td>${n}/${STUD.length}</td><td>${any||inEv?'':`<button class="x" data-rmb="${b.id}" aria-label="Verwijderen">✕</button>`}</td></tr>`}).join('')||'<tr><td colspan="6">Nog geen praktijkblokken.</td></tr>'}
-  </tbody></table>`;
+  <p class="hint">Uren, periode en verwijderen kan je aanpassen zolang er nog geen enkel logboek van dat blok ingediend is.</p>
+  <div class="scroll"><table class="grid"><thead><tr><th>Datum</th><th>Dag</th><th>Uren</th><th>Periode</th><th>Ingediend</th><th></th></tr></thead><tbody>
+  ${blocksSorted().reverse().map(b=>{const n=STUD.filter(([s])=>{const e=E(b.id,s);return e&&e.submitted}).length;const lock=blockLocked(b.id);const inEv=S.evals.some(v=>v.blocks.includes(b.id));
+   return`<tr><td>${fd(b.date)}</td><td>${dag(b.date)}</td><td>${lock?b.h:`<input type="number" min="1" max="8" value="${b.h}" data-eh="${b.id}" style="width:64px" aria-label="Uren">`}</td>
+   <td><select data-edw="${b.id}" aria-label="Periode">${['DW1','DW2','DW3','DW4'].map(x=>`<option ${x===b.dw?'selected':''}>${x}</option>`).join('')}</select></td><td>${n}/${STUD.length}</td>
+   <td>${lock||inEv?'':`<button class="x" data-rmb="${b.id}" aria-label="Verwijderen">${view.rmb===b.id?'Zeker?':'✕'}</button>`}</td></tr>`}).join('')||'<tr><td colspan="6">Nog geen praktijkblokken.</td></tr>'}
+  </tbody></table></div>`;
 }
 function tKlas(){
   const bl=blocksSorted().filter(b=>b.date<=today());
@@ -836,7 +864,19 @@ document.addEventListener('click',async ev=>{
     if(!rows.length){toast('Duid minstens één dag aan');return}
     await q(sb.from('blokken').insert(rows));if(dw!==K.dw){await q(sb.from('klassen').update({dw}).eq('id',K.id));K.dw=dw}
     await reload(rows.length+' blok(ken) aangemaakt');return}
-  if(d.rmb){await q(sb.from('blokken').delete().eq('id',d.rmb));await reload('Blok verwijderd');return}
+  if(d.rmb){if(view.rmb!==d.rmb){view.rmb=d.rmb;render();return}view.rmb=null;await q(sb.from('blokken').delete().eq('id',d.rmb));await reload('Blok verwijderd');return}
+  if(t.id==='ro-fill'){const wk=view.wk||monday(today());view.pre={wk,map:preFromRooster(wk)};render();return}
+  if(t.id==='prev-fill'){const wk=view.wk||monday(today());const m=preFromPrev(wk);if(!Object.keys(m).length){toast('Vorige week had geen praktijkblokken');return}view.pre={wk,map:m};render();toast('Overgenomen van vorige week');return}
+  if(t.id==='clear-fill'){view.pre={wk:view.wk||monday(today()),map:{}};render();return}
+  if(t.id==='ro-save'){const o={};document.querySelectorAll('[data-ro]').forEach(i=>{const h=Math.min(8,Math.max(0,+i.value||0));if(h)o[i.dataset.ro]=h});
+    try{localStorage.setItem('pa-rooster-'+K.id,JSON.stringify(o))}catch(x){}
+    const r=await sb.from('klassen').update({rooster:o}).eq('id',K.id);
+    if(r.error){toast('Rooster bewaard op dit toestel. De database moet nog bijgewerkt worden.')}else{K.rooster=o;toast('Rooster opgeslagen')}
+    view.pre=null;render();return}
+  if(t.id==='mw-show'){const f=$('#mwf').value,to=$('#mwt').value;if(!f||!to){toast('Kies begin- en eindweek');return}const a=monday(f),z=monday(to);if(z<a){toast('De eindweek ligt voor de beginweek');return}view.multi={from:a,to:z};render();return}
+  if(t.id==='mw-make'){const r=getRooster();const rows=[];document.querySelectorAll('[data-mw]').forEach(c=>{if(!c.checked||c.disabled)return;weekDates(c.dataset.mw).forEach((d,i)=>{const h=+r[i+1];if(h>0&&!S.blocks.some(b=>b.date===d)&&!rows.some(x=>x.datum===d))rows.push({klas_id:K.id,datum:d,uren:Math.min(8,h),dw:S.dw||'DW1'})})});
+    if(!rows.length){toast('Geen nieuwe blokken om aan te maken');return}
+    t.disabled=true;await q(sb.from('blokken').insert(rows));view.multi=null;await reload(rows.length+' blokken aangemaakt');return}
   if(d.look){const[s,b]=d.look.split('|');$('#look').innerHTML=lookHtml(s,b);return}
   if(d.reopen){const[s,b]=d.reopen.split('|');await q(sb.rpc('heropen',{p_blok:b,p_lid:s}));await reload('Heropend');return}
   if(t.id==='newev'){const used=new Set(S.evals.flatMap(v=>v.blocks));const bl=blocksSorted().filter(b=>!used.has(b.id)&&b.date<=today()).map(b=>b.id);
@@ -902,7 +942,10 @@ document.addEventListener('change',async ev=>{
   if(!S)return;
   if(t.id==='rok'){$('#rsend').disabled=!t.checked;return}
   const e=curE();
-  if(t.id==='wk'){if(t.value)view.wk=monday(t.value);render();return}
+  if(t.id==='wk'){if(t.value)view.wk=monday(t.value);view.pre=null;render();return}
+  if(t.dataset.day||t.dataset.hrs){const m={};document.querySelectorAll('[data-day]').forEach(c=>{if(c.checked&&!c.disabled){const h=document.querySelector(`[data-hrs="${c.dataset.day}"]`);m[c.dataset.day]=+(h&&h.value)||4}});view.pre={wk:view.wk||monday(today()),map:m};return}
+  if(t.dataset.eh){const h=Math.min(8,Math.max(1,+t.value||1));if(blockLocked(t.dataset.eh)){toast('Er is al een logboek ingediend');render();return}await q(sb.from('blokken').update({uren:h}).eq('id',t.dataset.eh));await reload('Uren aangepast');return}
+  if(t.dataset.edw){await q(sb.from('blokken').update({dw:t.value}).eq('id',t.dataset.edw));await reload('Periode aangepast');return}
   if(t.id==='dw'){S.dw=t.value;header();try{await q(sb.from('klassen').update({dw:t.value}).eq('id',K.id));K.dw=t.value}catch(x){}return}
   if(t.id==='addb'&&t.value){const ev2=curEv(),sid=curSid(),n=+t.value,sc=scOf(ev2,sid);sc.added.push(n);render();
     try{await q(sb.from('scores').upsert({eval_id:ev2.id,lid_id:sid,nr:n,score:null,toegevoegd:true},{onConflict:'eval_id,lid_id,nr'}))}catch(x){}return}
