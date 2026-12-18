@@ -274,7 +274,7 @@ async function q(p,ok){const r=await p;if(r&&r.error){console.error(r.error);toa
 function busy(m){$('#app').innerHTML=`<p class="hint" style="padding:30px 0">${esc(m)}</p>`}
 
 /* ================= toestand ================= */
-let ISLKR=false, ME=null, KL=[], MEMB=[], CUR=null, K=null, S=null, URLS={};
+let ISTA=false,KLANTEN=[],MAT=[],KDET={},ISLKR=false, ME=null, KL=[], MEMB=[], CUR=null, K=null, S=null, URLS={};
 let view={b:null,step:0,picked:null};
 let STUD=[];
 const B=id=>S.blocks.find(b=>b.id===id);
@@ -289,11 +289,13 @@ const lkr=()=>CUR&&CUR.kind==='lkr';
 async function loadRoles(){
   const em=(ME.email||'').toLowerCase();
   ISLKR=(await q(sb.from('leerkrachten').select('email'))).length>0;
+  try{ISTA=(await q(sb.from('ta').select('email'))).length>0}catch(e){ISTA=false}
   KL=await q(sb.from('klassen').select('*').order('gemaakt'));
   const ld=await q(sb.from('leden').select('*').ilike('email',em));
   MEMB=ld.filter(l=>l.email.toLowerCase()===em&&!l.vertrokken).map(l=>({lid:l,klas:KL.find(k=>k.id===l.klas_id)})).filter(m=>m.klas);
   const opts=[...KL.filter(k=>k.lkr===ME.id).map(k=>({kind:'lkr',id:k.id,klas:k,label:`Leerkracht · ${k.naam} (${k.graad||3}de graad) · ${k.schooljaar}`})),
-              ...MEMB.map(m=>({kind:'lln',id:m.lid.id,klas:m.klas,lid:m.lid,label:`Leerling · ${m.klas.naam} · ${m.klas.schooljaar}`}))];
+              ...MEMB.map(m=>({kind:'lln',id:m.lid.id,klas:m.klas,lid:m.lid,label:`Leerling · ${m.klas.naam} · ${m.klas.schooljaar}`})),
+              ...(ISTA?[{kind:'ta',id:'ta',label:'Technisch adviseur · materiaal'}]:[])];
   let saved='';try{saved=localStorage.getItem('pa-keuze')||''}catch(e){}
   CUR=opts.find(o=>o.kind+':'+o.id===saved)||opts[0]||null;
   $('#klas').innerHTML=opts.map(o=>`<option value="${o.kind}:${o.id}" ${o===CUR?'selected':''}>${esc(o.label)}</option>`).join('')+(ISLKR?`<option value="nieuw">+ Nieuwe klas aanmaken</option>`:'');
@@ -302,6 +304,7 @@ async function loadRoles(){
 }
 async function loadKlas(){
   if(!CUR){S=null;return}
+  if(CUR.kind==='ta'){await loadTA();return}
   K=CUR.klas;const kid=K.id;
   const [on,ld,bl,lb,ev,sc,ui,ek,nt,sp,rf]=await Promise.all([
     q(sb.from('onderdelen').select('*').eq('klas_id',kid).order('nr')),
@@ -338,6 +341,7 @@ async function loadKlas(){
   const paths=S.notes.map(n=>n.foto).filter(Boolean);
   if(paths.length){const r=await sb.storage.from('fotos').createSignedUrls(paths,3600);(r.data||[]).forEach(x=>{if(x.signedUrl)URLS[x.path]=x.signedUrl})}
   syncStud();
+  try{KLANTEN=await q(sb.from('klanten').select('*').order('naam'));MAT=await q(sb.from('materiaal').select('*').eq('klas_id',kid).order('datum',{ascending:false}))}catch(e){KLANTEN=[];MAT=[]}
 }
 function syncStud(){STUD=S.stud.filter(x=>!x.left).sort((a,b)=>a.n.localeCompare(b.n)).map(x=>[x.id,x.n])}
 async function reload(msg){try{await loadKlas()}catch(e){}render();if(msg)toast(msg)}
@@ -438,6 +442,7 @@ function sList(){
    return`<div class="blk"><div class="d">${fd(b.date)}<small>${dag(b.date)}</small></div>
    <div><span class="dw">${b.dw}</span><span class="pill ${c}">${t}</span><div class="m">${b.h} praktijkuren${e&&e.ws&&e.att==='aanwezig'?' · '+esc(e.ws.join(', ')):''}</div></div>
    <button ${can?'':'disabled'} data-open="${b.id}" class="${can&&!(e&&e.submitted)?'pri':''}">${e&&e.submitted?'Bekijken':can?(e&&e.att?'Verder invullen':'Invullen'):'Nog niet open'}</button></div>`}).join('')||'<p class="hint">Je leerkracht heeft nog geen praktijkblokken aangemaakt.</p>'}</div>
+  <h2 class="sec" style="margin-top:34px">Mijn materiaal</h2>${sMat()}
   <h2 class="sec" style="margin-top:34px">Mijn reflecties</h2>${reflList(S.who,false)}
   <h2 class="sec" style="margin-top:34px">Mijn evaluaties</h2>
   ${rel.length?rel.map(v=>sResult(v)).join(''):'<p class="hint">Nog geen evaluaties vrijgegeven.</p>'}`;
@@ -548,7 +553,7 @@ function saveE(now){
 }
 
 /* ================= LEERKRACHT ================= */
-const TABS=[['blok','Praktijkblokken'],['klas','Klasoverzicht'],['eval','Evaluatie'],['notes','Werkplaatsnotities'],['skore','Export Skore'],['arch','Archief'],['set','Instellingen']];
+const TABS=[['blok','Praktijkblokken'],['klas','Klasoverzicht'],['eval','Evaluatie'],['notes','Werkplaatsnotities'],['skore','Export Skore'],['mat','Materiaal'],['arch','Archief'],['set','Instellingen']];
 function tView(){
   const tab=S.tab||'blok';
   let body='';
@@ -559,6 +564,7 @@ function tView(){
   if(tab==='skore')body=tSkore();
   if(tab==='set')body=tSet();
   if(tab==='arch')body=tArch();
+  if(tab==='mat')body=view.mat?matForm():tMat();
   $('#app').innerHTML=`<div class="tabs">${TABS.map(([k,l])=>`<button data-tab="${k}" class="${k===tab?'on':''}">${l}</button>`).join('')}</div>${body}`;
 }
 function monday(s){const d=pd(s);const k=(d.getDay()+6)%7;d.setDate(d.getDate()-k);return iso(d)}
@@ -711,6 +717,140 @@ function tSet(){
 }
 
 
+
+/* ================= MATERIAAL ================= */
+const CATS=['Massief hout','Plaatmateriaal','Kantband','Beslag','Lijm','Afwerking','Bevestiging','Andere'];
+const UNITS=['stuk','m','m²','m³','liter','kg','set','pak'];
+const MST={te_keuren:['p-today','Te keuren'],goedgekeurd:['p-ok','Goedgekeurd'],afgekeurd:['p-late','Afgekeurd']};
+const TST={open:['p-today','Te factureren'],gefactureerd:['p-wait','Gefactureerd'],betaald:['p-ok','Betaald'],afgehandeld:['p-ok','Afgehandeld (geen factuur)']};
+const num=x=>x==null||x===''?'':String(x).replace('.',',');
+const afm=m=>[m.lengte,m.breedte,m.dikte].some(v=>v!=null&&v!=='')?[m.lengte,m.breedte,m.dikte].map(v=>v==null||v===''?'–':num(v)).join(' × ')+' mm':'';
+const actKlanten=()=>KLANTEN.filter(k=>k.soort==='klant'&&k.actief);
+function voorTxt(m){return m.voor_soort==='school'?'School':m.voor_soort==='leerling'?(m.voor_naam||'leerling')+' (leerling)':m.voor_naam||'klant'}
+function matRow(m,acts){const[c,t]=MST[m.status]||['',''];
+  return`<tr><td>${fd(m.datum)}</td><td>${esc(voorTxt(m))}</td><td><b>${esc(m.materiaal)}</b><br><small class="meta">${esc(m.categorie)}${m.omschrijving?' · '+esc(m.omschrijving):''}${m.kleur?' · '+esc(m.kleur):''}</small></td><td>${afm(m)}</td><td>${num(m.aantal)} ${esc(m.eenheid)}</td><td><span class="pill ${c}">${t}</span>${m.status==='afgekeurd'&&m.reden_afkeur?`<br><small>${esc(m.reden_afkeur)}</small>`:''}</td><td>${acts||''}</td></tr>`}
+const MHEAD='<thead><tr><th>Datum</th><th>Voor</th><th>Materiaal</th><th>Afmetingen</th><th>Aantal</th><th>Status</th><th></th></tr></thead>';
+function sMat(){
+  const mine=MAT.filter(m=>m.lid_id===S.who);
+  return`<button class="pri" data-matnew="1">+ Materiaal ingeven</button>
+  ${mine.length?`<div class="scroll" style="margin-top:10px"><table class="grid stack">${MHEAD}<tbody>${mine.map(m=>matRow(m,m.status==='goedgekeurd'?'':`<button class="x" data-matedit="${m.id}" aria-label="Aanpassen">✎</button> <button class="x" data-matdel="${m.id}" aria-label="Verwijderen">${view.mdel===m.id?'Zeker?':'✕'}</button>`)).join('')}</tbody></table></div>`:'<p class="hint">Je hebt nog geen materiaal ingegeven.</p>'}`;
+}
+function matForm(){
+  const m=view.mat.draft||(view.mat.id?MAT.find(x=>x.id===view.mat.id)||{}:{});
+  const isL=lkr();
+  const voor=m.voor_soort||(isL?'klant':'leerling');
+  const kl=actKlanten();
+  const used=[...new Set(MAT.map(x=>x.materiaal).filter(Boolean))].slice(0,80);
+  return`<div class="top"><h2>${m.id?'Materiaal aanpassen':'Materiaal ingeven'}</h2><button id="matback">← Terug</button></div>
+  <div class="panel">
+  <h3 style="font-size:18px">Voor wie is dit materiaal?</h3>
+  <div class="opts" style="margin-top:10px">${[[ 'leerling',isL?'Een leerling':'Ikzelf ('+esc(sname(S.who))+')'],['klant','Een klant'],['school','De school']].map(([v,l])=>`<label class="opt ${voor===v?'sel':''}"><input type="radio" name="mvoor" value="${v}" ${voor===v?'checked':''}>${l}</label>`).join('')}</div>
+  ${voor==='leerling'&&isL?`<label class="field"><span>Leerling</span><select id="mlid"><option value="">Kies…</option>${STUD.map(([id,n])=>`<option value="${id}" ${m.voor_lid===id?'selected':''}>${esc(n)}</option>`).join('')}</select></label>`:''}
+  ${voor==='klant'?`<label class="field"><span>Klant</span><select id="mklant"><option value="">Kies…</option>${kl.map(k=>`<option value="${k.id}" ${m.klant_id===k.id?'selected':''}>${esc(k.naam)}</option>`).join('')}</select></label>
+   ${isL?`<div class="row" style="margin-top:8px"><label>Nieuwe klant<input id="mnk" placeholder="Naam van de klant"></label><button id="mnkadd">Klant aanmaken</button></div>`:kl.length?'':'<p class="hint">Er zijn nog geen klanten. Vraag je leerkracht om er een aan te maken.</p>'}`:''}
+  <h3 style="font-size:18px;margin-top:20px">Welk materiaal?</h3>
+  <div class="row" style="margin-top:8px"><label>Categorie<select id="mcat">${CATS.map(c=>`<option ${m.categorie===c?'selected':''}>${c}</option>`).join('')}</select></label>
+  <label style="flex:1 1 220px">Materiaal (verplicht)<input id="mmat" list="mmatlist" value="${esc(m.materiaal||'')}" placeholder="bv. eik, MDF 18 mm, scharnier 35 mm"></label></div>
+  <datalist id="mmatlist">${used.map(u=>`<option value="${esc(u)}">`).join('')}</datalist>
+  <label class="field"><span>Omschrijving / werkstuk</span><input id="momsch" value="${esc(m.omschrijving||'')}" placeholder="bv. bovenblad kast"></label>
+  <div class="row" style="margin-top:12px"><label>Lengte (mm)<input id="ml" type="number" min="0" step="any" value="${m.lengte??''}" style="width:110px"></label><label>Breedte (mm)<input id="mb" type="number" min="0" step="any" value="${m.breedte??''}" style="width:110px"></label><label>Dikte (mm)<input id="md" type="number" min="0" step="any" value="${m.dikte??''}" style="width:110px"></label></div>
+  <div class="row" style="margin-top:12px"><label>Aantal<input id="maant" type="number" min="0" step="any" value="${m.aantal??1}" style="width:100px"></label><label>Eenheid<select id="meenh">${UNITS.map(u=>`<option ${m.eenheid===u?'selected':''}>${u}</option>`).join('')}</select></label>
+  <label style="flex:1 1 180px">Kleur / decor / afwerking<input id="mkleur" value="${esc(m.kleur||'')}" placeholder="bv. wit mat, eiken naturel"></label><label>Datum<input id="mdat" type="date" value="${m.datum||today()}"></label></div>
+  <label class="field"><span>Opmerking</span><input id="mopm" value="${esc(m.opmerking||'')}"></label>
+  <div class="err" id="merr"></div>
+  <button class="pri" id="msave" style="margin-top:8px">${m.id?'Opslaan':'Materiaal toevoegen'}</button>
+  ${!isL?'<p class="hint">Je leerkracht keurt dit eerst goed. Zolang dat niet gebeurd is, kan je het nog aanpassen of verwijderen.</p>':''}</div>`;
+}
+function matFormView(){$('#app').innerHTML=matForm()}
+function readMatForm(){
+  const g=id=>{const e=$('#'+id);return e?e.value:''};const n=id=>{const v=g(id);return v===''?null:+v};
+  const voor=(document.querySelector('[name=mvoor]:checked')||{}).value;
+  return{voor_soort:voor,voor_lid:voor==='leerling'?(lkr()?g('mlid')||null:S.who):null,klant_id:voor==='klant'?g('mklant')||null:null,
+    categorie:g('mcat'),materiaal:g('mmat').trim(),omschrijving:g('momsch').trim(),lengte:n('ml'),breedte:n('mb'),dikte:n('md'),
+    aantal:n('maant')??1,eenheid:g('meenh'),kleur:g('mkleur').trim(),opmerking:g('mopm').trim(),datum:g('mdat')||today()};
+}
+function tMat(){
+  const tk=MAT.filter(m=>m.status==='te_keuren');
+  const kl=KLANTEN.filter(k=>k.soort==='klant');
+  return`<div class="acts" style="margin-bottom:16px"><button class="pri" data-matnew="1">+ Materiaal ingeven</button></div>
+  <div class="panel"><div class="top" style="margin:0"><h3 style="font-size:22px">Te keuren (${tk.length})</h3>${tk.length>1?'<button id="mall">Alles goedkeuren</button>':''}</div>
+  ${tk.length?`<div class="scroll"><table class="grid stack">${MHEAD}<tbody>${tk.map(m=>matRow(m,`<button data-mok="${m.id}" class="pri" style="min-height:36px">Goedkeuren</button> <button class="x" data-matedit="${m.id}" aria-label="Aanpassen">✎</button> <button data-mno="${m.id}" style="min-height:36px">Afkeuren</button>${view.mno===m.id?`<div class="row" style="margin-top:6px"><input id="mreden" placeholder="Reden (optioneel)"><button data-mnook="${m.id}">Bevestigen</button></div>`:''}<br><small class="meta">door ${esc(m.lid_naam)}</small>`)).join('')}</tbody></table></div>`:'<p class="hint">Niets te keuren.</p>'}</div>
+  <h3 class="sec">Alle materiaal van deze klas</h3>
+  ${MAT.length?`<div class="scroll"><table class="grid stack">${MHEAD}<tbody>${MAT.map(m=>matRow(m,`<button class="x" data-matedit="${m.id}" aria-label="Aanpassen">✎</button> <button class="x" data-matdel="${m.id}" aria-label="Verwijderen">${view.mdel===m.id?'Zeker?':'✕'}</button><br><small class="meta">door ${esc(m.door_naam)}</small>`)).join('')}</tbody></table></div>`:'<p class="hint">Nog geen materiaal ingegeven.</p>'}
+  <h3 class="sec">Klanten van de houtafdeling</h3>
+  <p class="hint">Iedereen ziet alleen de naam. De technisch adviseur vult de verdere gegevens aan.</p>
+  <div class="row"><label>Nieuwe klant<input id="mnk" placeholder="Naam van de klant"></label><button id="mnkadd">Klant aanmaken</button></div>
+  <p style="margin-top:10px">${kl.filter(k=>k.actief).map(k=>`<span class="pill p-wait" style="margin:2px">${esc(k.naam)}</span>`).join(' ')||'<span class="hint">Nog geen klanten.</span>'}</p>`;
+}
+/* ---------- TA ---------- */
+async function loadTA(){
+  KLANTEN=await q(sb.from('klanten').select('*').order('naam'));
+  MAT=await q(sb.from('materiaal').select('*').order('datum',{ascending:false}));
+  const det=await q(sb.from('klant_details').select('*'));KDET=Object.fromEntries(det.map(d=>[d.klant_id,d]));
+  S={ta:true,tab:(S&&S.ta&&S.tab)||'open'};
+}
+function grpKey(m){return m.voor_soort==='leerling'?'L:'+m.voor_lid:'K:'+m.klant_id}
+function grpLabel(m){return m.voor_soort==='leerling'?`${m.voor_naam} · leerling ${m.klas_naam}`:m.voor_soort==='school'?'School':m.voor_naam}
+function taFiltered(){const f=view.tf||'open',z=(view.tq||'').toLowerCase();
+  return MAT.filter(m=>(f==='alle'||m.ta_status===f)&&(!z||[m.voor_naam,m.materiaal,m.omschrijving,m.klas_naam,m.lkr_naam,m.lid_naam,m.factuurnr].join(' ').toLowerCase().includes(z)))}
+function taView(){
+  const tab=S.tab||'open';
+  const T=[['open','Overzicht per klant'],['klanten','Klanten']];
+  $('#app').innerHTML=`<div class="tabs">${T.map(([k,l])=>`<button data-tatab="${k}" class="${k===tab?'on':''}">${l}</button>`).join('')}</div>${tab==='open'?taOpen():taKlanten()}`;
+}
+function taOpen(){
+  const rows=taFiltered();const g=new Map();rows.forEach(m=>{const k=grpKey(m);if(!g.has(k))g.set(k,{label:grpLabel(m),m0:m,lines:[]});g.get(k).lines.push(m)});
+  const groups=[...g.entries()].sort((a,b)=>a[1].label.localeCompare(b[1].label));
+  return`<div class="row" style="margin-bottom:14px"><label>Toon<select id="tf">${[['open','Te factureren'],['gefactureerd','Gefactureerd'],['betaald','Betaald'],['afgehandeld','Afgehandeld'],['alle','Alles']].map(([v,l])=>`<option value="${v}" ${(view.tf||'open')===v?'selected':''}>${l}</option>`).join('')}</select></label>
+  <label style="flex:1 1 220px">Zoeken<input id="tq" value="${esc(view.tq||'')}" placeholder="klant, materiaal, klas, factuurnummer…"></label>
+  <button id="tcsv">Export naar Excel (csv)</button><button id="tpdf">Pdf van deze selectie</button></div>
+  <p class="hint">${rows.length} materiaallijn${rows.length===1?'':'en'} bij ${groups.length} klant${groups.length===1?'':'en'}. Enkel materiaal dat de leerkracht goedkeurde, staat hier.</p>
+  ${groups.map(([k,o])=>{const d=o.m0.klant_id&&KDET[o.m0.klant_id];
+    return`<div class="res"><div class="top" style="margin:0"><h3 style="font-size:20px">${esc(o.label)}</h3><label class="chk" style="margin:0"><input type="checkbox" data-tgrp="${esc(k)}"><span>Alles aanvinken</span></label></div>
+    ${d&&(d.adres||d.email||d.btw)?`<p class="hint" style="margin:4px 0">${esc([d.contact,d.adres,d.email,d.telefoon,d.btw&&'btw '+d.btw].filter(Boolean).join(' · '))}</p>`:''}
+    <div class="scroll"><table class="grid stack"><thead><tr><th></th><th>Datum</th><th>Materiaal</th><th>Afmetingen</th><th>Aantal</th><th>Klas / door</th><th>Status</th></tr></thead><tbody>
+    ${o.lines.map(m=>{const[c,t]=TST[m.ta_status];return`<tr><td><input type="checkbox" data-tsel="${m.id}" data-g="${esc(k)}" aria-label="Selecteren"></td><td>${fd(m.datum)}</td><td><b>${esc(m.materiaal)}</b><br><small class="meta">${esc(m.categorie)}${m.omschrijving?' · '+esc(m.omschrijving):''}${m.kleur?' · '+esc(m.kleur):''}${m.opmerking?' · '+esc(m.opmerking):''}</small></td><td>${afm(m)}</td><td>${num(m.aantal)} ${esc(m.eenheid)}</td><td>${esc(m.klas_naam)} · ${esc(m.lkr_naam)}<br><small class="meta">door ${esc(m.door_naam)}</small></td><td><span class="pill ${c}">${t}</span>${m.factuurnr?`<br><small>factuur ${esc(m.factuurnr)}${m.factuurdatum?' · '+fd(m.factuurdatum):''}</small>`:''}${m.ta_notitie?`<br><small>${esc(m.ta_notitie)}</small>`:''}</td></tr>`}).join('')}
+    </tbody></table></div></div>`}).join('')||'<p class="hint">Niets gevonden.</p>'}
+  ${rows.length?`<div class="panel" style="margin-top:18px;position:sticky;bottom:0"><h3 style="font-size:18px">Aangevinkte lijnen aanpassen</h3>
+  <div class="row" style="margin-top:8px"><label>Nieuwe status<select id="tst">${Object.entries(TST).map(([v,[,l]])=>`<option value="${v}">${l}</option>`).join('')}</select></label>
+  <label>Factuurnummer<input id="tfnr" style="width:150px"></label><label>Factuurdatum<input id="tfdat" type="date" value="${today()}"></label><label style="flex:1 1 180px">Notitie<input id="tnot"></label>
+  <button class="pri" id="tapply">Toepassen</button></div></div>`:''}`;
+}
+function taKlanten(){
+  const kl=KLANTEN.slice().sort((a,b)=>(b.soort==='school')-(a.soort==='school')||a.naam.localeCompare(b.naam));
+  const ed=view.tk&&KLANTEN.find(k=>k.id===view.tk);const d=ed?(KDET[ed.id]||{}):{};
+  const cnt=id=>MAT.filter(m=>m.klant_id===id&&m.ta_status==='open').length;
+  return`<div class="row" style="margin-bottom:14px"><label>Nieuwe klant<input id="mnk" placeholder="Naam van de klant"></label><button id="mnkadd">Klant aanmaken</button></div>
+  ${ed?`<div class="panel" style="margin-bottom:18px"><h3 style="font-size:20px">${esc(ed.naam)}</h3><p class="hint">Deze gegevens ziet alleen de technisch adviseur.</p>
+   ${[['kdcontact','Contactpersoon','contact'],['kdadres','Adres','adres'],['kdemail','E-mail','email'],['kdtel','Telefoon','telefoon'],['kdbtw','Btw-nummer','btw'],['kdnot','Notities','notities']].map(([id,l,f])=>`<label class="field"><span>${l}</span><input id="${id}" value="${esc(d[f]||'')}"></label>`).join('')}
+   ${ed.soort==='klant'?`<label class="field"><span>Naam</span><input id="kdnaam" value="${esc(ed.naam)}"></label>`:''}
+   <div class="acts" style="margin-top:12px"><button class="pri" id="kdsave">Opslaan</button><button id="kdclose">Sluiten</button></div></div>`:''}
+  <table class="grid stack"><thead><tr><th>Klant</th><th>Te factureren</th><th>Status</th><th></th></tr></thead><tbody>
+  ${kl.map(k=>`<tr><td><b>${esc(k.naam)}</b>${k.soort==='school'?' <small class="meta">(vast)</small>':''}${KDET[k.id]&&KDET[k.id].adres?`<br><small class="meta">${esc(KDET[k.id].adres)}</small>`:''}</td><td>${cnt(k.id)}</td>
+  <td>${k.actief?'<span class="pill p-ok">actief</span>':'<span class="pill p-wait">afgesloten</span>'}</td>
+  <td><button data-tk="${k.id}" style="min-height:36px">Gegevens</button> ${k.soort==='klant'?`<button data-tact="${k.id}" style="min-height:36px">${k.actief?'Afsluiten':'Heropenen'}</button>`:''}</td></tr>`).join('')}
+  </tbody></table><p class="hint">Een afgesloten klant kan niet meer gekozen worden bij het ingeven van materiaal. Alle gegevens blijven bewaard.</p>`;
+}
+function csvCell(v){v=v==null?'':String(v);return/[;"\n]/.test(v)?'"'+v.replace(/"/g,'""')+'"':v}
+function taCsv(){
+  const rows=taFiltered();
+  const head=['Klant','Soort','Datum','Categorie','Materiaal','Omschrijving','Lengte mm','Breedte mm','Dikte mm','Aantal','Eenheid','Kleur','Opmerking','Klas','Leerkracht','Ingegeven door','Status','Factuurnummer','Factuurdatum','Notitie TA'];
+  const L=rows.map(m=>[grpLabel(m),m.voor_soort,m.datum,m.categorie,m.materiaal,m.omschrijving,num(m.lengte),num(m.breedte),num(m.dikte),num(m.aantal),m.eenheid,m.kleur,m.opmerking,m.klas_naam,m.lkr_naam,m.door_naam,TST[m.ta_status][1],m.factuurnr,m.factuurdatum||'',m.ta_notitie]);
+  const txt='\ufeff'+[head,...L].map(r=>r.map(csvCell).join(';')).join('\r\n');
+  const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([txt],{type:'text/csv;charset=utf-8'}));a.download=`materiaal-${today()}.csv`;document.body.append(a);a.click();setTimeout(()=>{URL.revokeObjectURL(a.href);a.remove()},500);
+}
+function taPdf(){
+  const rows=taFiltered();const g=new Map();rows.forEach(m=>{const k=grpKey(m);if(!g.has(k))g.set(k,{label:grpLabel(m),m0:m,lines:[]});g.get(k).lines.push(m)});
+  const logo=(document.querySelector('.hb .lg img')||{}).src||'';
+  let p=document.getElementById('print');if(!p){p=document.createElement('div');p.id='print';document.body.append(p)}
+  p.innerHTML=[...g.values()].sort((a,b)=>a.label.localeCompare(b.label)).map(o=>{const d=o.m0.klant_id&&KDET[o.m0.klant_id]||{};
+    return`<section class="r-pg"><div class="r-hd"><img src="${logo}" alt=""><div><h1>MATERIAAL</h1><p>Houtafdeling</p></div><div class="r-kz"><b>${esc(o.label)}</b><br>${esc([d.contact,d.adres,d.email,d.btw&&'btw '+d.btw].filter(Boolean).join('<br>'))}</div></div>
+    <table><tr><th>Datum</th><th>Materiaal</th><th>Omschrijving</th><th>Afmetingen</th><th>Aantal</th><th>Kleur</th><th>Klas</th><th>Status</th></tr>
+    ${o.lines.map(m=>`<tr><td>${fd(m.datum)}</td><td>${esc(m.materiaal)}<br><small>${esc(m.categorie)}</small></td><td>${esc(m.omschrijving)}</td><td>${afm(m)}</td><td>${num(m.aantal)} ${esc(m.eenheid)}</td><td>${esc(m.kleur)}</td><td>${esc(m.klas_naam)}</td><td>${TST[m.ta_status][1]}${m.factuurnr?' '+esc(m.factuurnr):''}</td></tr>`).join('')}</table>
+    <p class="r-ft">Afgedrukt op ${stamp(Date.now())}</p></section>`}).join('');
+  setTimeout(()=>window.print(),200);
+}
+
 /* ================= ARCHIEF ================= */
 function tArch(){
   const all=S.stud.slice().sort((a,b)=>a.n.localeCompare(b.n));
@@ -803,6 +943,7 @@ async function printReports(ids){
 
 /* ================= scherm opbouwen ================= */
 function header(){
+  if(CUR&&CUR.kind==='ta'){$('#ttl').textContent='MATERIAAL';$('#sub').textContent='Houtafdeling';$('#whoName').textContent='✓ Technisch adviseur';$('#kzK').textContent='✓ Overzicht per klant';$('#kzJ').textContent='';$('#kzP').textContent='';return}
   $('#ttl').textContent=!S?'PRAKTIJKAGENDA':lkr()?'PRAKTIJKAGENDA':'MIJN PRAKTIJKAGENDA';
   $('#sub').textContent='Leerkracht: '+(S?S.cfg.lkr:'');
   $('#whoName').textContent=!S?'':lkr()?'✓ Overzicht leerkracht':'✓ Leerling: '+sname(S.who);
@@ -814,8 +955,9 @@ function render(){
   if(!ME){header();return loginView()}
   $('#topbar').hidden=false;$('#me').textContent=ME.email;
   header();
+  if(CUR&&CUR.kind==='ta')return taView();
   if(!CUR||!S){$('#app').innerHTML=ISLKR?`<p>Je bent ingelogd als <b>${esc(ME.email)}</b>.</p>`+newKlasForm(!KL.length):`<div class="panel" style="max-width:620px;margin:20px auto"><h3 style="font-size:22px">Je staat nog in geen enkele klas</h3><p>Je bent ingelogd als <b>${esc(ME.email)}</b>. Vraag je leerkracht om je met precies dit e-mailadres aan de klas toe te voegen.</p></div>`;return}
-  if(lkr())tView();else view.r?reflView():view.b?editor():sList();
+  if(lkr())tView();else view.mat?matFormView():view.r?reflView():view.b?editor():sList();
 }
 function loginView(){
   $('#topbar').hidden=true;
@@ -856,6 +998,43 @@ document.addEventListener('click',async ev=>{
     if(rows.length)await q(sb.from('leden').insert(rows.map(r=>({...r,klas_id:k.id,sinds:st}))));
     try{localStorage.setItem('pa-keuze','lkr:'+k.id)}catch(e){}
     busy('Klas aanmaken…');S=null;await loadRoles();await loadKlas();render();toast('Klas aangemaakt');return}
+  /* materiaal */
+  if(d.tatab){S.tab=d.tatab;view.tk=null;render();return}
+  if(d.matnew){view.mat={};view.mdel=null;render();scrollTo(0,0);return}
+  if(d.matedit){view.mat={id:d.matedit};render();scrollTo(0,0);return}
+  if(t.id==='matback'){view.mat=null;render();return}
+  if(d.matdel){if(view.mdel!==d.matdel){view.mdel=d.matdel;render();return}view.mdel=null;await q(sb.from('materiaal').delete().eq('id',d.matdel));await reload('Verwijderd');return}
+  if(t.id==='mnkadd'){const n=$('#mnk').value.trim();if(!n){toast('Vul de naam van de klant in');return}
+    if(KLANTEN.some(k=>k.naam.toLowerCase()===n.toLowerCase())){toast('Die klant bestaat al');return}
+    const dr=view.mat&&!view.mat.id?readMatForm():null;
+    const k=await q(sb.from('klanten').insert({naam:n}).select().single());KLANTEN.push(k);
+    if(dr){view.mat.draft={...dr,voor_soort:'klant',klant_id:k.id}}
+    toast('Klant aangemaakt');if(CUR.kind==='ta'){await loadTA()}render();return}
+  if(t.id==='msave'){const f=readMatForm();const err=$('#merr');
+    if(!f.voor_soort){err.textContent='Kies voor wie het materiaal is.';return}
+    if(f.voor_soort==='leerling'&&!f.voor_lid){err.textContent='Kies een leerling.';return}
+    if(f.voor_soort==='klant'&&!f.klant_id){err.textContent='Kies een klant.';return}
+    if(!f.materiaal){err.textContent='Vul het materiaal in.';return}
+    if(!(f.aantal>0)){err.textContent='Vul een aantal in.';return}
+    t.disabled=true;
+    if(view.mat.id){await q(sb.from('materiaal').update(f).eq('id',view.mat.id))}
+    else{const row={...f,klas_id:K.id,lid_id:lkr()?null:S.who,status:lkr()?'goedgekeurd':'te_keuren'};await q(sb.from('materiaal').insert(row))}
+    view.mat=null;await reload(lkr()?'Materiaal opgeslagen':'Materiaal ingegeven. Je leerkracht keurt het nog goed.');return}
+  if(d.mok){await q(sb.from('materiaal').update({status:'goedgekeurd',reden_afkeur:''}).eq('id',d.mok));await reload('Goedgekeurd');return}
+  if(t.id==='mall'){const ids=MAT.filter(m=>m.status==='te_keuren').map(m=>m.id);await q(sb.from('materiaal').update({status:'goedgekeurd'}).in('id',ids));await reload(ids.length+' lijnen goedgekeurd');return}
+  if(d.mno){view.mno=view.mno===d.mno?null:d.mno;render();return}
+  if(d.mnook){await q(sb.from('materiaal').update({status:'afgekeurd',reden_afkeur:($('#mreden')||{}).value||''}).eq('id',d.mnook));view.mno=null;await reload('Afgekeurd');return}
+  if(t.id==='tcsv'){taCsv();return}
+  if(t.id==='tpdf'){taPdf();return}
+  if(t.id==='tapply'){const ids=[...document.querySelectorAll('[data-tsel]:checked')].map(c=>c.dataset.tsel);if(!ids.length){toast('Vink eerst lijnen aan');return}
+    const st=$('#tst').value;const upd={ta_status:st};if($('#tfnr').value.trim())upd.factuurnr=$('#tfnr').value.trim();if(st==='gefactureerd'||$('#tfnr').value.trim())upd.factuurdatum=$('#tfdat').value||null;if($('#tnot').value.trim())upd.ta_notitie=$('#tnot').value.trim();
+    await q(sb.from('materiaal').update(upd).in('id',ids));await loadTA();render();toast(ids.length+' lijnen aangepast');return}
+  if(d.tk){view.tk=d.tk;render();scrollTo(0,0);return}
+  if(t.id==='kdclose'){view.tk=null;render();return}
+  if(t.id==='kdsave'){const id=view.tk;const row={klant_id:id,contact:$('#kdcontact').value,adres:$('#kdadres').value,email:$('#kdemail').value,telefoon:$('#kdtel').value,btw:$('#kdbtw').value,notities:$('#kdnot').value};
+    await q(sb.from('klant_details').upsert(row,{onConflict:'klant_id'}));const nm=$('#kdnaam');if(nm&&nm.value.trim())await q(sb.from('klanten').update({naam:nm.value.trim()}).eq('id',id));
+    view.tk=null;await loadTA();render();toast('Opgeslagen');return}
+  if(d.tact){const k=KLANTEN.find(x=>x.id===d.tact);await q(sb.from('klanten').update({actief:!k.actief}).eq('id',k.id));await loadTA();render();return}
   if(!S)return;
   const e=curE();
   /* leerkracht */
@@ -940,6 +1119,10 @@ document.addEventListener('change',async ev=>{
   const t=ev.target;
   if(t.id==='klas'){if(t.value==='nieuw'){S=null;CUR=null;render();return}const o=t._opts||$('#klas')._opts;CUR=o.find(x=>x.kind+':'+x.id===t.value);try{localStorage.setItem('pa-keuze',t.value)}catch(e){}view={b:null,step:0,picked:null};busy('Laden…');S=null;await loadKlas();render();return}
   if(!S)return;
+  if(t.name==='mvoor'&&view.mat){const base=view.mat.id?MAT.find(x=>x.id===view.mat.id)||{}:{};view.mat.draft={...base,...readMatForm(),voor_soort:t.value,voor_lid:base.voor_lid,klant_id:base.klant_id};render();return}
+  if(t.id==='tf'){view.tf=t.value;render();return}
+  if(t.id==='tq'){view.tq=t.value;render();return}
+  if(t.dataset.tgrp){document.querySelectorAll(`[data-tsel][data-g="${CSS.escape(t.dataset.tgrp)}"]`).forEach(c=>c.checked=t.checked);return}
   if(t.id==='rok'){$('#rsend').disabled=!t.checked;return}
   const e=curE();
   if(t.id==='wk'){if(t.value)view.wk=monday(t.value);view.pre=null;render();return}
