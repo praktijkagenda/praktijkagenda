@@ -1,0 +1,33 @@
+# Houdt de gratis Supabase-database wakker, ook tijdens vakanties.
+# Elke 3 dagen een klein verzoek (ping geeft enkel 'ok' terug).
+# Eens per maand een kleine wijziging in wakker.txt, zodat GitHub deze taak niet stillegt.
+name: Database wakker houden
+on:
+  schedule:
+    - cron: '17 5 */3 * *'
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  ping:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Ping database
+        run: |
+          for i in 1 2 3; do
+            r=$(curl -s -m 30 -X POST "https://xkvebwlqxzncexsulgon.supabase.co/rest/v1/rpc/ping" \
+              -H "apikey: sb_publishable_bkp6twaOH0FTHnAPC6VUDw_ffPX5lhG" -H "Content-Type: application/json" -d '{}')
+            echo "antwoord: $r"
+            [ "$r" = '"ok"' ] && exit 0
+            sleep 60
+          done
+          echo "Database antwoordt niet (misschien gepauzeerd)"; exit 1
+      - uses: actions/checkout@v4
+      - name: Project actief houden
+        run: |
+          last=$(git log -1 --format=%ct -- wakker.txt 2>/dev/null || echo 0); last=${last:-0}
+          if [ $(( $(date +%s) - last )) -gt 2419200 ]; then
+            date -u +"laatste controle: %Y-%m-%d" > wakker.txt
+            git config user.name "wakker-houden"; git config user.email "actions@users.noreply.github.com"
+            git add wakker.txt && git commit -m "Database wakker houden" && git push
+          fi
