@@ -715,9 +715,95 @@ function tSet(){
   <p class="hint">Een nieuwe leerling moet geen blokken van vóór die datum invullen. Een leerling die de klas verlaat, verdwijnt uit de lijsten, maar zijn gegevens blijven bewaard.</p>
   <p class="hint"><b>Let op:</b> de leerling heeft ook een account nodig om in te loggen. Tijdens de testfase maak je dat aan in Supabase bij Authentication → Users → Add user.</p>
   ${left.length?`<h4 style="margin:14px 0 4px">Uit de klas</h4>${left.map(x=>`<div class="note">${esc(x.n)} · vertrokken op ${fd(x.left)}</div>`).join('')}`:''}</div>
+  <div class="panel" style="margin-top:18px"><h3 style="font-size:22px">Back-up</h3><p class="hint">Download alles van deze klas in één zip-bestand: een overzicht in Excel, een volledige kopie en de foto's van de werkstukken. Bewaar het bijvoorbeeld op OneDrive, zeker voor een vakantie.</p><button class="pri" id="bkup">Back-up downloaden</button></div>
   ${newKlasForm(false)}`;
 }
 
+/* ================= BACK-UP ================= */
+const CRC=(()=>{const t=new Uint32Array(256);for(let n=0;n<256;n++){let c=n;for(let k=0;k<8;k++)c=c&1?0xEDB88320^(c>>>1):c>>>1;t[n]=c>>>0}return t})();
+function crc32(b){let c=0xFFFFFFFF;for(let i=0;i<b.length;i++)c=CRC[(c^b[i])&255]^(c>>>8);return(c^0xFFFFFFFF)>>>0}
+function makeZip(files){/* files: [{name, data:Uint8Array|string}] , opgeslagen zonder compressie */
+  const enc=new TextEncoder(),parts=[],cen=[];let off=0;
+  const d=new Date(),dt=((d.getHours()<<11)|(d.getMinutes()<<5)|(d.getSeconds()>>1))&0xFFFF,dd=(((d.getFullYear()-1980)<<9)|((d.getMonth()+1)<<5)|d.getDate())&0xFFFF;
+  for(const f of files){const nm=enc.encode(f.name),data=typeof f.data==='string'?enc.encode(f.data):f.data,crc=crc32(data);
+    const h=new DataView(new ArrayBuffer(30));h.setUint32(0,0x04034b50,true);h.setUint16(4,20,true);h.setUint16(6,0x0800,true);h.setUint16(8,0,true);h.setUint16(10,dt,true);h.setUint16(12,dd,true);h.setUint32(14,crc,true);h.setUint32(18,data.length,true);h.setUint32(22,data.length,true);h.setUint16(26,nm.length,true);h.setUint16(28,0,true);
+    parts.push(new Uint8Array(h.buffer),nm,data);
+    const c=new DataView(new ArrayBuffer(46));c.setUint32(0,0x02014b50,true);c.setUint16(4,20,true);c.setUint16(6,20,true);c.setUint16(8,0x0800,true);c.setUint16(10,0,true);c.setUint16(12,dt,true);c.setUint16(14,dd,true);c.setUint32(16,crc,true);c.setUint32(20,data.length,true);c.setUint32(24,data.length,true);c.setUint16(28,nm.length,true);c.setUint32(42,off,true);
+    cen.push(new Uint8Array(c.buffer),nm);off+=30+nm.length+data.length}
+  const csize=cen.reduce((s,x)=>s+x.length,0),e=new DataView(new ArrayBuffer(22));e.setUint32(0,0x06054b50,true);e.setUint16(8,files.length,true);e.setUint16(10,files.length,true);e.setUint32(12,csize,true);e.setUint32(16,off,true);
+  return new Blob([...parts,...cen,new Uint8Array(e.buffer)],{type:'application/zip'})}
+const xe=s=>String(s??'').replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F]/g,'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+function makeXlsx(sheets){/* sheets: [{name, rows:[[...]]}] eerste rij = kop */
+  const col=i=>{let s='';i++;while(i){const m=(i-1)%26;s=String.fromCharCode(65+m)+s;i=Math.floor((i-1)/26)}return s};
+  const files=[{name:'[Content_Types].xml',data:`<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/><Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/>${sheets.map((s,i)=>`<Override PartName="/xl/worksheets/sheet${i+1}.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>`).join('')}</Types>`},
+    {name:'_rels/.rels',data:`<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/></Relationships>`},
+    {name:'xl/workbook.xml',data:`<?xml version="1.0" encoding="UTF-8" standalone="yes"?><workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets>${sheets.map((s,i)=>`<sheet name="${xe(s.name.slice(0,31))}" sheetId="${i+1}" r:id="rId${i+1}"/>`).join('')}</sheets></workbook>`},
+    {name:'xl/_rels/workbook.xml.rels',data:`<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">${sheets.map((s,i)=>`<Relationship Id="rId${i+1}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet${i+1}.xml"/>`).join('')}<Relationship Id="rId${sheets.length+1}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/></Relationships>`},
+    {name:'xl/styles.xml',data:`<?xml version="1.0" encoding="UTF-8" standalone="yes"?><styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><fonts count="2"><font><sz val="11"/><name val="Calibri"/></font><font><b/><sz val="11"/><name val="Calibri"/></font></fonts><fills count="2"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill></fills><borders count="1"><border><left/><right/><top/><bottom/><diagonal/></border></borders><cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs><cellXfs count="3"><xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/><xf numFmtId="0" fontId="1" fillId="0" borderId="0" xfId="0" applyFont="1"/><xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0" applyAlignment="1"><alignment wrapText="1" vertical="top"/></xf></cellXfs><cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles></styleSheet>`}];
+  sheets.forEach((s,i)=>{const w=(s.rows[0]||[]).map((_,c)=>Math.min(60,Math.max(8,...s.rows.slice(0,200).map(r=>String(r[c]??'').split('\n')[0].length+2))));
+    files.push({name:`xl/worksheets/sheet${i+1}.xml`,data:`<?xml version="1.0" encoding="UTF-8" standalone="yes"?><worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetViews><sheetView workbookViewId="0"><pane ySplit="1" topLeftCell="A2" activePane="bottomLeft" state="frozen"/></sheetView></sheetViews>${w.length?`<cols>${w.map((x,c)=>`<col min="${c+1}" max="${c+1}" width="${x}" customWidth="1"/>`).join('')}</cols>`:''}<sheetData>${s.rows.map((r,ri)=>`<row r="${ri+1}">${r.map((v,ci)=>{const ref=col(ci)+(ri+1),st=ri===0?' s="1"':String(v??'').includes('\n')?' s="2"':'';return typeof v==='number'&&isFinite(v)?`<c r="${ref}"${st}><v>${v}</v></c>`:v==null||v===''?'':`<c r="${ref}" t="inlineStr"${st}><is><t xml:space="preserve">${xe(v)}</t></is></c>`}).join('')}</row>`).join('')}</sheetData></worksheet>`})});
+  return makeZip(files)}
+async function blobBytes(b){return new Uint8Array(await b.arrayBuffer())}
+function saveBlob(blob,name){const a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download=name;document.body.append(a);a.click();setTimeout(()=>{URL.revokeObjectURL(a.href);a.remove()},1000)}
+const safeName=s=>String(s||'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').replace(/[^A-Za-z0-9 _.-]+/g,'').trim().replace(/\s+/g,'-')||'x';
+const dts=s=>s?new Date(s).toLocaleString('nl-BE',{timeZone:'Europe/Brussels'}):'';
+const MATKOP=['Datum','Schooljaar','Klas','Leerkracht','Ingegeven door','Voor','Klant/leerling','Categorie','Materiaal','Omschrijving','Kleur','Lengte mm','Breedte mm','Dikte mm','Aantal','Eenheid','Status leerkracht','Reden afkeuring','Status TA','Factuurnummer','Factuurdatum','Notitie TA'];
+const matRij=m=>[m.datum,m.schooljaar,m.klas_naam,m.lkr_naam,m.door_naam,m.voor_soort,m.voor_naam,m.categorie,m.materiaal,m.omschrijving,m.kleur,m.lengte==null?'':+m.lengte,m.breedte==null?'':+m.breedte,m.dikte==null?'':+m.dikte,m.aantal==null?'':+m.aantal,m.eenheid,(MST[m.status]||['',m.status])[1],m.reden_afkeur,(TST[m.ta_status]||['',m.ta_status])[1],m.factuurnr,m.factuurdatum,m.ta_notitie];
+async function backupKlas(btn){
+  const kid=K.id;btn.disabled=true;const old=btn.textContent;btn.textContent='Back-up wordt gemaakt…';
+  try{
+    const sel=(t,f)=>q(f(sb.from(t).select('*')));
+    const [klas,on,ld,bl,lb,ev,sc,ek,nt,sp,rf,mat]=await Promise.all([
+      sel('klassen',x=>x.eq('id',kid)),sel('onderdelen',x=>x.eq('klas_id',kid).order('nr')),sel('leden',x=>x.eq('klas_id',kid)),
+      sel('blokken',x=>x.eq('klas_id',kid).order('datum')),
+      q(sb.from('logboeken').select('*, blokken!inner(klas_id)').eq('blokken.klas_id',kid)),
+      sel('evaluaties',x=>x.eq('klas_id',kid).order('nr')),
+      q(sb.from('scores').select('*, evaluaties!inner(klas_id)').eq('evaluaties.klas_id',kid)),
+      q(sb.from('eval_klaar').select('*, evaluaties!inner(klas_id)').eq('evaluaties.klas_id',kid)),
+      sel('notities',x=>x.eq('klas_id',kid).order('gemaakt')),sel('spoor',x=>x.eq('klas_id',kid).order('op')),
+      q(sb.from('reflecties').select('*, leden!inner(klas_id)').eq('leden.klas_id',kid)),
+      sel('materiaal',x=>x.eq('klas_id',kid).order('datum'))]);
+    const strip=a=>a.map(r=>{const o={...r};delete o.blokken;delete o.evaluaties;delete o.leden;return o});
+    const ruw={app:'Praktijkagenda',versie:1,gemaakt:new Date().toISOString(),door:ME&&ME.email,klas:klas[0],onderdelen:on,leden:ld,blokken:bl,logboeken:strip(lb),evaluaties:ev,scores:strip(sc),eval_klaar:strip(ek),notities:nt,spoor:sp,reflecties:strip(rf),materiaal:mat};
+    const LN=Object.fromEntries(ld.map(l=>[l.id,l.naam])),BD=Object.fromEntries(bl.map(b=>[b.id,b.datum])),ON=Object.fromEntries(on.map(o=>[o.nr,o.naam])),EV=Object.fromEntries(ev.map(e=>[e.id,e.nr]));
+    const byN=(a,b)=>String(a[0]).localeCompare(String(b[0]))||String(a[1]).localeCompare(String(b[1]));
+    const uren=i=>(i.hours||[]).map((h,k)=>`Lesuur ${k+1}: `+h.map(it=>(it.k==='b'?`${it.n} ${ON[it.n]||''}`:`eigen: ${it.t||''}`)+((i.n||1)>1&&i.ws?` (${i.ws[it.w]||''})`:'')).join('; ')).join('\n');
+    const sheets=[
+      {name:'Klas',rows:[['Gegeven','Waarde'],['Klas',klas[0]?.naam],['Schooljaar',klas[0]?.schooljaar],['Leerkracht',klas[0]?.lkr_naam],['Graad',klas[0]?.graad],['Back-up gemaakt op',dts(ruw.gemaakt)],['Gemaakt door',ruw.door]]},
+      {name:'Leerlingen',rows:[['Naam','E-mail','In de klas sinds','Vertrokken op'],...ld.map(l=>[l.naam,l.email,l.sinds,l.vertrokken]).sort(byN)]},
+      {name:'Blokken',rows:[['Datum','Lesuren','DW'],...bl.map(b=>[b.datum,b.uren,b.dw])]},
+      {name:'Logboeken',rows:[['Leerling','Datum blok','Aanwezigheid','Reden','Werkstukken','Lesuren en bewerkingen','Uitleg','Zelfscore','Eerst ingediend','Laatst ingediend','Heropend'],
+        ...lb.map(r=>{const i=r.inhoud||{};return[LN[r.lid_id]||'?',BD[r.blok_id]||'',i.att||'',i.reden||'',(i.ws||[]).filter(Boolean).join(', '),uren(i),i.uitleg||'',i.score||'',dts(r.eerst_ingediend),dts(r.ingediend),r.heropend?'ja':'']}).sort(byN)]},
+      {name:'Evaluaties',rows:[['Evaluatie','Blokken','Vrijgegeven'],...ev.map(e=>[e.nr,(e.blokken||[]).map(b=>BD[b]||b).join(', '),e.vrijgegeven?'ja':'nee'])]},
+      {name:'Scores',rows:[['Leerling','Evaluatie','Nr','Onderdeel','Score','Toegevoegd'],...sc.map(r=>[LN[r.lid_id]||'?',EV[r.eval_id]??'',r.nr,r.nr===0?'Logboek':ON[r.nr]||'',r.score??'',r.toegevoegd?'ja':'']).sort((a,b)=>byN(a,b)||a[1]-b[1]||a[2]-b[2])]},
+      {name:'Reflecties',rows:[['Leerling','Reflectie','Vraag 1','Vraag 2','Vraag 3','Ingediend'],...rf.map(r=>{const a=(r.inhoud&&r.inhoud.a)||[];return[LN[r.lid_id]||'?',r.nr,a[0]||'',a[1]||'',a[2]||'',dts(r.ingediend)]}).sort(byN)]},
+      {name:'Werkplaatsnotities',rows:[['Leerling','Datum blok','Gemaakt','Notitie','Foto']]},
+      {name:'Materiaal',rows:[MATKOP,...mat.map(matRij)]},
+      {name:'Wijzigingen',rows:[['Wanneer','Wat'],...sp.map(x=>[dts(x.op),x.tekst])]}];
+    const files=[],nts=sheets[7].rows,tel={};
+    const paths=nt.map(n=>n.foto).filter(Boolean);let urls={};
+    if(paths.length){const r=await sb.storage.from('fotos').createSignedUrls(paths,600);(r.data||[]).forEach(x=>{if(x.signedUrl)urls[x.path]=x.signedUrl})}
+    let fout=0;
+    for(const n of nt){let fn='';
+      if(n.foto){const base=`fotos/${safeName(LN[n.lid_id])}/${BD[n.blok_id]||'zonder-blok'}`;tel[base]=(tel[base]||0)+1;fn=`${base}-${tel[base]}.jpg`;
+        try{const r=await fetch(urls[n.foto]);if(!r.ok)throw 0;files.push({name:fn,data:await blobBytes(await r.blob())})}catch(e){fout++;fn+=' (niet gelukt)'}}
+      nts.push([LN[n.lid_id]||'?',BD[n.blok_id]||'',dts(n.gemaakt),n.tekst||'',fn])}
+    nts.splice(1,nts.length-1,...nts.slice(1).sort(byN));
+    const xl=await blobBytes(makeXlsx(sheets));
+    const leesmij=`Back-up Praktijkagenda\r\nKlas ${klas[0]?.naam} · ${klas[0]?.schooljaar}\r\nGemaakt op ${dts(ruw.gemaakt)}\r\n\r\noverzicht.xlsx       alles leesbaar in Excel, één blad per onderdeel\r\nvolledige-kopie.json alle gegevens zoals in de database (om ooit terug te zetten)\r\nfotos/               foto's van de werkstukken per leerling, op datum van het blok\r\n`;
+    const zip=makeZip([{name:'LEESMIJ.txt',data:leesmij},{name:'overzicht.xlsx',data:xl},{name:'volledige-kopie.json',data:JSON.stringify(ruw,null,1)},...files]);
+    saveBlob(zip,`praktijkagenda-${safeName(klas[0]?.naam)}-${today()}.zip`);
+    toast(fout?`Back-up gedownload, maar ${fout} foto('s) lukten niet.`:'Back-up gedownload');
+  }catch(e){console.error(e);toast('Back-up mislukt: '+(e.message||e))}
+  finally{btn.disabled=false;btn.textContent=old}}
+async function backupTA(btn){btn.disabled=true;const old=btn.textContent;btn.textContent='Back-up wordt gemaakt…';
+  try{const [mat,kl,det]=await Promise.all([q(sb.from('materiaal').select('*').order('datum')),q(sb.from('klanten').select('*').order('naam')),q(sb.from('klant_details').select('*'))]);
+    const D=Object.fromEntries(det.map(d=>[d.klant_id,d])),dk=det[0]?Object.keys(det[0]).filter(k=>!['klant_id','id'].includes(k)):[];
+    const xl=await blobBytes(makeXlsx([{name:'Materiaal',rows:[MATKOP,...mat.map(matRij)]},
+      {name:'Klanten',rows:[['Naam','Soort','Schooljaar','Actief',...dk],...kl.map(k=>[k.naam,k.soort,k.schooljaar,k.actief?'ja':'nee',...dk.map(f=>D[k.id]?.[f]??'')])]}]));
+    const ruw={app:'Praktijkagenda',versie:1,soort:'materiaal',gemaakt:new Date().toISOString(),materiaal:mat,klanten:kl,klant_details:det};
+    saveBlob(makeZip([{name:'materiaal.xlsx',data:xl},{name:'volledige-kopie.json',data:JSON.stringify(ruw,null,1)}]),`praktijkagenda-materiaal-${today()}.zip`);toast('Back-up gedownload')}
+  catch(e){console.error(e);toast('Back-up mislukt: '+(e.message||e))}finally{btn.disabled=false;btn.textContent=old}}
 
 
 /* ================= MATERIAAL ================= */
@@ -851,7 +937,8 @@ function taJaarView(){
   return`<div class="panel"><h3 style="font-size:22px">Schooljaar ${esc(j)} afsluiten</h3>
   <table class="grid" style="max-width:520px;margin-top:10px"><tr><th>Materiaallijnen</th><td>${L.length}</td></tr><tr><th>Nog niet afgehandeld (te factureren of niet betaald)</th><td><b style="color:${open?'var(--bad)':'var(--ok)'}">${open}</b></td></tr><tr><th>Klanten van dit schooljaar</th><td>${nk}</td></tr></table>
   ${open?`<div class="alert" style="margin-top:14px"><strong>Let op: ${open} lijn${open>1?'en zijn':' is'} nog niet afgehandeld.</strong><span>Na het wissen zijn ze definitief weg.</span></div>`:'<p class="hint" style="margin-top:12px">Alles is afgehandeld.</p>'}
-  <p><b>Maak eerst een export</b> voor de boekhouding: ga naar Overzicht per klant, kies <i>Alles</i> en klik op Export naar Excel en Pdf.</p>
+  <p><b>Maak eerst een back-up</b> en bewaar die goed: <button id="bkta">Back-up downloaden (alle jaren)</button></p>
+  <p class="hint">Voor de boekhouding kun je ook bij Overzicht per klant <i>Alles</i> kiezen en een export naar Excel of een pdf maken.</p>
   <p class="hint">Bij het wissen verdwijnt al het materiaal van ${esc(j)}, samen met de klanten van dat jaar en hun gegevens. De klant "School" blijft bestaan. Dit kan niet ongedaan gemaakt worden.</p>
   <button id="wis" style="margin-top:8px;border-color:var(--bad);color:${st?'#fff':'var(--bad)'};background:${st?'var(--bad)':'var(--card)'};font-weight:700">${esc(lbl[st])}</button>${st?' <button id="wisstop">Annuleren</button>':''}</div>`;
 }
@@ -1059,6 +1146,8 @@ document.addEventListener('click',async ev=>{
   if(d.mno){view.mno=view.mno===d.mno?null:d.mno;render();return}
   if(d.mnook){await q(sb.from('materiaal').update({status:'afgekeurd',reden_afkeur:($('#mreden')||{}).value||''}).eq('id',d.mnook));view.mno=null;await reload('Afgekeurd');return}
   if(t.id==='tcsv'){taCsv();return}
+  if(t.id==='bkta'){backupTA(t);return}
+  if(t.id==='bkup'){backupKlas(t);return}
   if(t.id==='tpdf'){taPdf();return}
   if(t.id==='tapply'){const ids=[...document.querySelectorAll('[data-tsel]:checked')].map(c=>c.dataset.tsel);if(!ids.length){toast('Vink eerst lijnen aan');return}
     const st=$('#tst').value;const upd={ta_status:st};if($('#tfnr').value.trim())upd.factuurnr=$('#tfnr').value.trim();if(st==='gefactureerd'||$('#tfnr').value.trim())upd.factuurdatum=$('#tfdat').value||null;if($('#tnot').value.trim())upd.ta_notitie=$('#tnot').value.trim();
