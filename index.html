@@ -274,7 +274,7 @@ async function q(p,ok){const r=await p;if(r&&r.error){console.error(r.error);toa
 function busy(m){$('#app').innerHTML=`<p class="hint" style="padding:30px 0">${esc(m)}</p>`}
 
 /* ================= toestand ================= */
-let ISTA=false,KLANTEN=[],MAT=[],KDET={},ISLKR=false, ME=null, KL=[], MEMB=[], CUR=null, K=null, S=null, URLS={};
+let ISTA=false,ISMM=false,KLANTEN=[],MAT=[],KDET={},ISLKR=false, ME=null, KL=[], MEMB=[], CUR=null, K=null, S=null, URLS={};
 let view={b:null,step:0,picked:null};
 let STUD=[];
 const B=id=>S.blocks.find(b=>b.id===id);
@@ -290,13 +290,15 @@ async function loadRoles(){
   const em=(ME.email||'').toLowerCase();
   ISLKR=(await q(sb.from('leerkrachten').select('email'))).length>0;
   try{ISTA=(await q(sb.from('ta').select('email'))).length>0}catch(e){ISTA=false}
+  try{ISMM=(await q(sb.from('machinemannen').select('email'))).length>0}catch(e){ISMM=false}
   let TK={};if(ISLKR){try{(await q(sb.from('materiaal').select('klas_id').eq('status','te_keuren'))).forEach(r=>TK[r.klas_id]=(TK[r.klas_id]||0)+1)}catch(e){}}
   KL=await q(sb.from('klassen').select('*').order('gemaakt'));
   const ld=await q(sb.from('leden').select('*').ilike('email',em));
   MEMB=ld.filter(l=>l.email.toLowerCase()===em&&!l.vertrokken).map(l=>({lid:l,klas:KL.find(k=>k.id===l.klas_id)})).filter(m=>m.klas);
   const opts=[...KL.filter(k=>k.lkr===ME.id).map(k=>({kind:'lkr',id:k.id,klas:k,label:`Leerkracht · ${k.naam} (${k.graad||3}de graad) · ${k.schooljaar}${TK[k.id]?` · ${TK[k.id]} materiaal te keuren`:''}`})),
               ...MEMB.map(m=>({kind:'lln',id:m.lid.id,klas:m.klas,lid:m.lid,label:`Leerling · ${m.klas.naam} · ${m.klas.schooljaar}`})),
-              ...(ISTA?[{kind:'ta',id:'ta',label:'Technisch adviseur · materiaal'}]:[])];
+              ...(ISTA?[{kind:'ta',id:'ta',label:'Technisch adviseur · materiaal'}]:[]),
+              ...(ISMM?[{kind:'mm',id:'mm',label:'Machinezaal · notities en machinescores'}]:[])];
   let saved='';try{saved=localStorage.getItem('pa-keuze')||''}catch(e){}
   CUR=opts.find(o=>o.kind+':'+o.id===saved)||opts[0]||null;
   $('#klas').innerHTML=opts.map(o=>`<option value="${o.kind}:${o.id}" ${o===CUR?'selected':''}>${esc(o.label)}</option>`).join('')+(ISLKR?`<option value="nieuw">+ Nieuwe klas aanmaken</option>`:'');
@@ -306,6 +308,7 @@ async function loadRoles(){
 async function loadKlas(){
   if(!CUR){S=null;return}
   if(CUR.kind==='ta'){await loadTA();return}
+  if(CUR.kind==='mm'){await loadMM();return}
   K=CUR.klas;const kid=K.id;
   const [on,ld,bl,lb,ev,sc,ui,ek,nt,sp,rf]=await Promise.all([
     q(sb.from('onderdelen').select('*').eq('klas_id',kid).order('nr')),
@@ -338,10 +341,11 @@ async function loadKlas(){
   for(const r of ui){const o=so(r.eval_id,r.lid_id);if(o)o.uitleg[r.blok_id]=r.waarde}
   for(const r of ek){const o=so(r.eval_id,r.lid_id);if(o)o.done=true}
   for(const r of rf){(S.refl[r.lid_id]||(S.refl[r.lid_id]={}))[r.nr]={a:(r.inhoud&&r.inhoud.a)||['','',''],submitted:!!r.ingediend,at:r.ingediend}}
-  S.notes=nt.map(n=>({id:n.id,sid:n.lid_id,bid:n.blok_id,at:n.gemaakt,txt:n.tekst,foto:n.foto}));
+  S.notes=nt.map(n=>({id:n.id,sid:n.lid_id,bid:n.blok_id,at:n.gemaakt,txt:n.tekst,foto:n.foto,door_rol:n.door_rol,door_naam:n.door_naam}));
   const paths=S.notes.map(n=>n.foto).filter(Boolean);
   if(paths.length){const r=await sb.storage.from('fotos').createSignedUrls(paths,3600);(r.data||[]).forEach(x=>{if(x.signedUrl)URLS[x.path]=x.signedUrl})}
   syncStud();
+  await loadMach(lkr()?S.stud.map(x=>(x.email||'').toLowerCase()):[((CUR.lid&&CUR.lid.email)||ME.email||'').toLowerCase()]);
   try{KLANTEN=await q(sb.from('klanten').select('*').order('naam'));MAT=await q(sb.from('materiaal').select('*').eq('klas_id',kid).order('datum',{ascending:false}))}catch(e){KLANTEN=[];MAT=[]}
 }
 function syncStud(){STUD=S.stud.filter(x=>!x.left).sort((a,b)=>a.n.localeCompare(b.n)).map(x=>[x.id,x.n])}
@@ -443,6 +447,7 @@ function sList(){
    return`<div class="blk"><div class="d">${fd(b.date)}<small>${dag(b.date)}</small></div>
    <div><span class="dw">${b.dw}</span><span class="pill ${c}">${t}</span><div class="m">${b.h} praktijkuren${e&&e.ws&&e.att==='aanwezig'?' · '+esc(e.ws.join(', ')):''}</div></div>
    <button ${can?'':'disabled'} data-open="${b.id}" class="${can&&!(e&&e.submitted)?'pri':''}">${e&&e.submitted?'Bekijken':can?(e&&e.att?'Verder invullen':'Invullen'):'Nog niet open'}</button></div>`}).join('')||'<p class="hint">Je leerkracht heeft nog geen praktijkblokken aangemaakt.</p>'}</div>
+  <h2 class="sec" style="margin-top:34px">Mijn machines</h2>${sMach()}
   <h2 class="sec" style="margin-top:34px">Mijn materiaal</h2>${sMat()}
   <h2 class="sec" style="margin-top:34px">Mijn reflecties</h2>${reflList(S.who,false)}
   <h2 class="sec" style="margin-top:34px">Mijn evaluaties</h2>
@@ -457,9 +462,9 @@ function sResult(v){
   <details><summary style="cursor:pointer;font-weight:600">Scores per onderdeel</summary>
   ${[...L.map(l=>[l.n,l.added]),...ATT.map(a=>[a[0]])].map(([n,ad])=>`<div class="br"><span class="n">${n}</span><span>${esc(NAME[n])}${ad?'<span class="tag">toegevoegd door leerkracht</span>':''}</span><b>${sc.items[n]??'–'}/10</b></div>`).join('')}
   </details>
-  ${nt.length?`<h4 style="margin:14px 0 4px">Notities van de leerkracht</h4>${nt.map(noteHtml).join('')}`:''}</div>`;
+  ${nt.length?`<h4 style="margin:14px 0 4px">Notities</h4>${nt.map(noteHtml).join('')}`:''}</div>`;
 }
-function noteHtml(n){return`<div class="note"><b>${stamp(n.at)}</b> · ${esc(n.txt)}${n.foto&&URLS[n.foto]?`<img src="${esc(URLS[n.foto])}" alt="Foto van werkstuk">`:''}</div>`}
+function noteHtml(n){return`<div class="note"><b>${stamp(n.at)}</b>${noteBy(n)?' · <b>'+esc(noteBy(n))+'</b>':''} · ${esc(n.txt)}${n.foto&&URLS[n.foto]?`<img src="${esc(URLS[n.foto])}" alt="Foto van werkstuk">`:''}</div>`}
 
 function stepsFor(e){return e.att==='aanwezig'?['Aanwezigheid','Werkstukken','Lesuren','Uitleg en zelfscore','Nakijken en indienen']:['Aanwezigheid','Nakijken en indienen']}
 function editor(){
@@ -554,7 +559,7 @@ function saveE(now){
 }
 
 /* ================= LEERKRACHT ================= */
-const TABS=[['blok','Praktijkblokken'],['klas','Klasoverzicht'],['eval','Evaluatie'],['notes','Werkplaatsnotities'],['skore','Export Skore'],['mat','Materiaal'],['arch','Archief'],['set','Instellingen']];
+const TABS=[['blok','Praktijkblokken'],['klas','Klasoverzicht'],['eval','Evaluatie'],['notes','Werkplaatsnotities'],['skore','Export Skore'],['mach','Machinezaal'],['mat','Materiaal'],['arch','Archief'],['set','Instellingen']];
 function tView(){
   const tab=S.tab||'blok';
   let body='';
@@ -564,6 +569,7 @@ function tView(){
   if(tab==='notes')body=tNotes();
   if(tab==='skore')body=tSkore();
   if(tab==='set')body=tSet();
+  if(tab==='mach')body=mzBody(mzCtx(),true);
   if(tab==='arch')body=tArch();
   if(tab==='mat')body=view.mat?matForm():tMat();
   const ntk=MAT.filter(m=>m.status==='te_keuren').length;
@@ -678,7 +684,7 @@ function tNotes(){
   <label class="field"><span>Notitie</span><textarea id="ntxt" rows="4" placeholder="Wat zag je net gebeuren?"></textarea></label>
   <label class="field"><span>Foto van het werkstuk (optioneel)</span><input type="file" id="nimg" accept="image/*"></label>
   <button class="pri" id="nsave" style="margin-top:14px" ${cur&&STUD.length?'':'disabled'}>Notitie opslaan</button></div>
-  <h3 class="sec">Alle notities</h3>${S.notes.slice().reverse().map(n=>`<div class="note"><b>${esc(sname(n.sid))}</b> · ${B(n.bid)?dag(B(n.bid).date)+' '+fd(B(n.bid).date):''}<br>${esc(n.txt)}${n.foto&&URLS[n.foto]?`<img src="${esc(URLS[n.foto])}" alt="Foto van werkstuk">`:''}</div>`).join('')||'<p class="hint">Nog geen notities.</p>'}`;
+  <h3 class="sec">Alle notities</h3>${S.notes.slice().reverse().map(n=>`<div class="note"><b>${esc(sname(n.sid))}</b> · ${B(n.bid)?dag(B(n.bid).date)+' '+fd(B(n.bid).date):''}${noteBy(n)?' · <b>'+esc(noteBy(n))+'</b>':''}<br>${esc(n.txt)}${n.foto&&URLS[n.foto]?`<img src="${esc(URLS[n.foto])}" alt="Foto van werkstuk">`:''}</div>`).join('')||'<p class="hint">Nog geen notities.</p>'}`;
 }
 function skRows(ev){return STUD.map(([s,n])=>{const t=totals(ev,s);return[n,t.prak,t.att,t.log]})}
 function tSkore(){
@@ -718,6 +724,109 @@ function tSet(){
   <div class="panel" style="margin-top:18px"><h3 style="font-size:22px">Back-up</h3><p class="hint">Download alles van deze klas in één zip-bestand: een overzicht in Excel, een volledige kopie en de foto's van de werkstukken. Bewaar het bijvoorbeeld op OneDrive, zeker voor een vakantie.</p><button class="pri" id="bkup">Back-up downloaden</button></div>
   ${newKlasForm(false)}`;
 }
+
+/* ================= MACHINEZAAL ================= */
+let MACH=[],MSC=[],MZ=null;
+const MSCALE=[[1,'Kan het niet'],[2,'Kan het met veel hulp'],[3,'Kan het bijna zelfstandig'],[4,'Kan het zelfstandig'],[5,'Zelfstandig, vlot en veilig']];
+const mLvl=s=>!s?['p-wait','nog niet']:s<=1?['p-late','kan niet']:s===2?['p-today','met hulp']:['p-ok','zelfstandig'];
+const mBest=(email,mid)=>MSC.filter(x=>x.lln_email===email&&x.machine_id===mid).reduce((a,x)=>Math.max(a,x.score),0);
+const mLast=(email,mid)=>{const l=MSC.filter(x=>x.lln_email===email&&x.machine_id===mid);return l.length?l[l.length-1]:null};
+const mActief=()=>MACH.filter(m=>m.actief);
+const mName=id=>(MACH.find(m=>m.id===id)||{}).naam||'?';
+const noteBy=n=>n.door_rol==='mm'?'Machinezaal – '+(n.door_naam||'machineman'):'';
+async function loadMach(emails){
+  try{MACH=await q(sb.from('machines').select('*').order('volgorde'));
+    MSC=emails&&emails.length?await q(sb.from('machine_scores').select('*').in('lln_email',emails).order('gemaakt')):[]}
+  catch(e){MACH=[];MSC=[]}}
+async function loadMM(){
+  S={mm:true};const jaar=curYear();
+  let saved='';try{saved=localStorage.getItem('pa-mzk')||''}catch(e){}
+  const kid=view.mzk||saved;const lijst=mzKlassen();
+  await loadMZ(lijst.find(k=>k.id===kid)?kid:(lijst.find(k=>k.schooljaar===jaar)||lijst[0]||{}).id)}
+function mzKlassen(){return KL.slice().sort((a,b)=>(b.schooljaar||'').localeCompare(a.schooljaar||'')||a.naam.localeCompare(b.naam))}
+async function loadMZ(kid){
+  const klas=KL.find(k=>k.id===kid);if(!klas){MZ=null;return}
+  view.mzk=kid;try{localStorage.setItem('pa-mzk',kid)}catch(e){}
+  const [ld,bl,nt]=await Promise.all([q(sb.from('leden').select('*').eq('klas_id',kid)),q(sb.from('blokken').select('*').eq('klas_id',kid).order('datum')),q(sb.from('notities').select('*').eq('klas_id',kid).order('gemaakt'))]);
+  const stud=ld.filter(l=>!l.vertrokken).map(l=>({id:l.id,n:l.naam,email:(l.email||'').toLowerCase()})).sort((a,b)=>a.n.localeCompare(b.n));
+  MZ={klas,stud,blocks:bl.map(b=>({id:b.id,date:b.datum,h:b.uren,dw:b.dw})),notes:nt.map(n=>({id:n.id,sid:n.lid_id,bid:n.blok_id,at:n.gemaakt,txt:n.tekst,foto:n.foto,door_rol:n.door_rol,door_naam:n.door_naam}))};
+  const paths=MZ.notes.map(n=>n.foto).filter(Boolean);
+  if(paths.length){const r=await sb.storage.from('fotos').createSignedUrls(paths,3600);(r.data||[]).forEach(x=>{if(x.signedUrl)URLS[x.path]=x.signedUrl})}
+  await loadMach(stud.map(s=>s.email))}
+function mzCtx(){if(CUR&&CUR.kind==='mm')return MZ;
+  return{klas:K,stud:STUD.map(([id,n])=>{const x=S.stud.find(y=>y.id===id);return{id,n,email:(x.email||'').toLowerCase()}}),blocks:S.blocks,notes:S.notes}}
+function mzBlock(ctx){const bl=ctx.blocks.slice().sort((a,b)=>a.date<b.date?-1:1);
+  const k=bl.find(b=>b.id===view.mzb);if(k)return k;
+  const p=bl.filter(b=>b.date<=today());return bl.find(b=>b.date===today())||p[p.length-1]||bl[0]||null}
+function mmView(){
+  const lijst=mzKlassen();
+  $('#app').innerHTML=`<div class="row" style="margin-bottom:12px"><label style="flex:1 1 260px">Klas<select id="mzk">${lijst.map(k=>`<option value="${k.id}" ${MZ&&MZ.klas.id===k.id?'selected':''}>${esc(k.naam)} · ${esc(k.schooljaar)}${k.lkr_naam?' · '+esc(k.lkr_naam):''}</option>`).join('')}</select></label></div>
+  ${MZ?mzBody(MZ,false):'<p class="hint">Er zijn nog geen klassen.</p>'}`}
+function mzBody(ctx,isLkr){
+  const tab=view.mzt||'lln';const T=[['lln','Leerling'],['ovz','Overzicht klas'],...(isLkr?[['beheer','Machines beheren']]:[])];
+  return`<div class="tabs">${T.map(([k,l])=>`<button data-mzt="${k}" class="${k===tab?'on':''}">${l}</button>`).join('')}</div>`+(tab==='ovz'?mzOverzicht(ctx):tab==='beheer'&&isLkr?mzBeheer():mzLeerling(ctx,isLkr))}
+function mzLeerling(ctx,isLkr){
+  if(!ctx.stud.length)return'<p class="hint">Deze klas heeft nog geen leerlingen.</p>';
+  const s=ctx.stud.find(x=>x.id===view.mzs);
+  const knoppen=`<div class="row" style="gap:8px;margin-bottom:14px">${ctx.stud.map(x=>`<button data-mzs="${x.id}" class="${s&&s.id===x.id?'pri':''}" style="min-height:44px">${esc(x.n)}</button>`).join('')}</div>`;
+  if(!s)return knoppen+'<p class="hint">Kies een leerling.</p>';
+  const bl=mzBlock(ctx),bls=ctx.blocks.slice().sort((a,b)=>a.date<b.date?1:-1);
+  if(!bl)return knoppen+'<p class="hint">Deze klas heeft nog geen praktijkblokken. De leerkracht moet die eerst aanmaken.</p>';
+  const hist=MSC.filter(x=>x.lln_email===s.email).slice().reverse();
+  const myEm=(ME.email||'').toLowerCase();
+  const nts=ctx.notes.filter(n=>n.sid===s.id&&(isLkr||n.door_rol==='mm')).slice().reverse();
+  return knoppen+`<div class="panel"><h3 style="font-size:22px">${esc(s.n)}</h3>
+  <label class="field"><span>Praktijkblok</span><select id="mzb">${bls.map(b=>`<option value="${b.id}" ${b.id===bl.id?'selected':''}>${dag(b.date)} ${fd(b.date)}${b.date===today()?' (vandaag)':''}</option>`).join('')}</select></label>
+  <h4 style="margin:16px 0 6px">Score per machine</h4>
+  <p class="hint">Tik op de score. Hij wordt meteen bewaard bij het gekozen blok. Voldoende is 3 of meer.</p>
+  <label class="field"><span>Opmerking bij de score (optioneel)</span><input id="mzop" value="${esc(view.mzop||'')}" placeholder="bv. stelde de aanslag zelf correct in"></label>
+  <div style="margin-top:8px">${mActief().map(m=>{const b=mBest(s.email,m.id),[c,t]=mLvl(b);return`<div style="display:flex;flex-wrap:wrap;align-items:center;gap:8px 12px;padding:10px 0;border-bottom:1px solid var(--line,#ddd)"><b style="flex:1 1 150px">${esc(m.naam)}</b><span class="pill ${c}">${b?b+'/5 · ':''}${t}</span><span style="display:flex;gap:6px;flex:1 1 100%;max-width:300px">${MSCALE.map(([v,l])=>`<button data-msc="${m.id}:${v}" title="${v} = ${l}" style="flex:1;min-width:44px;min-height:44px;padding:4px">${v}</button>`).join('')}</span></div>`}).join('')}</div>
+  <p class="hint" style="margin-top:8px">${MSCALE.map(([v,l])=>`<b>${v}</b> ${l}`).join(' · ')}</p></div>
+  <div class="panel" style="margin-top:18px"><h3 style="font-size:22px">Notitie</h3>
+  <label class="field"><span>Notitie</span><textarea id="mznt" rows="3" placeholder="Wat zag je bij de machine?">${esc(view.mznt||'')}</textarea></label>
+  <label class="field"><span>Foto van het werkstuk (optioneel, geen leerlingen)</span><input type="file" id="mzimg" accept="image/*"></label>
+  <button class="pri" id="mzsave" style="margin-top:12px">Notitie opslaan</button></div>
+  <h3 class="sec">Geschiedenis machines</h3>${hist.length?`<table class="grid"><thead><tr><th>Datum</th><th>Machine</th><th>Score</th><th>Door</th><th></th></tr></thead><tbody>${hist.map(x=>`<tr><td>${stamp(x.gemaakt)}<br><small class="meta">${esc(x.klas_naam)}</small></td><td>${esc(mName(x.machine_id))}${x.opmerking?`<br><small>${esc(x.opmerking)}</small>`:''}</td><td><span class="pill ${mLvl(x.score)[0]}">${x.score}/5</span></td><td>${esc(x.door_naam)}</td><td>${x.door_email===myEm||isLkr?`<button data-msdel="${x.id}">${view.msdel===x.id?'Zeker?':'Wissen'}</button>`:''}</td></tr>`).join('')}</tbody></table>`:'<p class="hint">Nog geen machinescores.</p>'}
+  <h3 class="sec">${isLkr?'Notities':'Mijn notities'} bij ${esc(s.n)}</h3>${nts.map(n=>`<div class="note">${B2(ctx,n.bid)}${noteBy(n)?' · <b>'+esc(noteBy(n))+'</b>':''}<br>${esc(n.txt)}${n.foto&&URLS[n.foto]?`<img src="${esc(URLS[n.foto])}" alt="Foto van werkstuk" style="max-width:240px;display:block;margin-top:6px;border-radius:8px">`:''}${!isLkr?` <button data-mzndel="${n.id}" style="margin-top:6px">${view.mzndel===n.id?'Zeker? Klik opnieuw':'Wissen'}</button>`:''}</div>`).join('')||'<p class="hint">Nog geen notities.</p>'}`}
+function B2(ctx,bid){const b=ctx.blocks.find(x=>x.id===bid);return b?dag(b.date)+' '+fd(b.date):''}
+function mzOverzicht(ctx){const ms=mActief();
+  return`<p class="hint">Beste score per machine. <span class="pill p-late">kan niet</span> <span class="pill p-today">met hulp</span> <span class="pill p-ok">zelfstandig (behaald)</span>. Scores uit vorige schooljaren tellen mee.</p>
+  <div style="overflow-x:auto"><table class="grid" style="margin-top:8px"><thead><tr><th>Leerling</th>${ms.map(m=>`<th style="font-size:12px">${esc(m.naam)}</th>`).join('')}<th>Behaald</th></tr></thead><tbody>
+  ${ctx.stud.map(s=>{let n=0;return`<tr><td><button data-mzs="${s.id}" data-mzt="lln" style="border:0;background:none;padding:0;font-weight:700;cursor:pointer">${esc(s.n)}</button></td>${ms.map(m=>{const b=mBest(s.email,m.id);if(b>=3)n++;const[c]=mLvl(b);return`<td style="text-align:center">${b?`<span class="pill ${c}">${b}</span>`:'<span class="meta">–</span>'}</td>`}).join('')}<td><b>${n}/${ms.length}</b></td></tr>`}).join('')}</tbody></table></div>`}
+function mzBeheer(){const mx=MACH.reduce((a,m)=>Math.max(a,m.volgorde||0),0);
+  return`<div class="panel"><h3 style="font-size:22px">Machines</h3><p class="hint">Een machine verwijderen kan niet, want dan verdwijnen oude scores. Verberg ze als ze niet meer gebruikt wordt. Dit geldt voor alle leerkrachten en machinemannen.</p>
+  ${MACH.map(m=>`<div class="br" style="grid-template-columns:minmax(0,1fr) auto auto;gap:8px"><input data-mnaam="${m.id}" value="${esc(m.naam)}" ${m.actief?'':'style="opacity:.55"'}><button data-mren="${m.id}">Naam opslaan</button><button data-mtog="${m.id}">${m.actief?'Verbergen':'Terug tonen'}</button></div>`).join('')}
+  <div class="row" style="margin-top:14px"><label style="flex:1 1 240px">Nieuwe machine<input id="mnew" placeholder="bv. Formaatzaag"></label><button class="pri" id="madd" data-mvolg="${mx+10}">Toevoegen</button></div></div>`}
+function sMach(){const em=(CUR.lid&&CUR.lid.email||ME.email||'').toLowerCase(),ms=mActief();
+  if(!ms.length)return'<p class="hint">Nog geen machines.</p>';
+  const n=ms.filter(m=>mBest(em,m.id)>=3).length;
+  return`<p class="hint">Je hebt <b>${n} van de ${ms.length}</b> machines behaald (3 of meer op 5). Scores uit vorige schooljaren tellen mee.</p>
+  <table class="grid"><thead><tr><th>Machine</th><th>Beste score</th><th>Laatste keer</th></tr></thead><tbody>${ms.map(m=>{const b=mBest(em,m.id),l=mLast(em,m.id),[c,t]=mLvl(b);return`<tr><td>${esc(m.naam)}</td><td><span class="pill ${c}">${b?b+'/5 · ':''}${t}</span></td><td>${l?stamp(l.gemaakt)+' · '+esc(l.door_naam)+(l.opmerking?`<br><small>${esc(l.opmerking)}</small>`:''):''}</td></tr>`}).join('')}</tbody></table>
+  <p class="hint" style="margin-top:6px">${MSCALE.map(([v,l])=>`<b>${v}</b> ${l}`).join(' · ')}</p>`}
+async function mzReload(msg){if(CUR&&CUR.kind==='mm'){await loadMZ(MZ.klas.id);render();if(msg)toast(msg)}else await reload(msg)}
+async function mzClick(t,d){
+  if(d.mzt){view.mzt=d.mzt;if(d.mzs)view.mzs=d.mzs;render();return true}
+  if(d.mzs){view.mzs=d.mzs;view.mzop='';view.mznt='';view.msdel=null;view.mzndel=null;render();return true}
+  const ctx=mzCtx();if(!ctx)return false;
+  if(d.msc){const[mid,sc]=d.msc.split(':'),s=ctx.stud.find(x=>x.id===view.mzs),bl=mzBlock(ctx);if(!s||!bl)return true;
+    const op=($('#mzop')||{}).value||'';
+    t.disabled=true;await q(sb.from('machine_scores').insert({lid_id:s.id,klas_id:ctx.klas.id,blok_id:bl.id,machine_id:mid,score:+sc,opmerking:op.trim(),lln_email:s.email,lln_naam:s.n,klas_naam:ctx.klas.naam,door_email:(ME.email||'').toLowerCase(),door_naam:lkr()?ctx.klas.lkr_naam:'Machineman',gemaakt:new Date().toISOString()}));
+    view.mzop='';await mzReload(`${mName(mid)}: ${sc}/5 bewaard`);return true}
+  if(d.msdel){if(view.msdel!==d.msdel){view.msdel=d.msdel;render();return true}view.msdel=null;await q(sb.from('machine_scores').delete().eq('id',d.msdel));await mzReload('Score gewist');return true}
+  if(d.mzndel){if(view.mzndel!==d.mzndel){view.mzndel=d.mzndel;render();return true}const n=ctx.notes.find(x=>x.id===d.mzndel);view.mzndel=null;
+    if(n&&n.foto)await sb.storage.from('fotos').remove([n.foto]);await q(sb.from('notities').delete().eq('id',d.mzndel));await mzReload('Notitie gewist');return true}
+  if(t.id==='mzsave'){const s=ctx.stud.find(x=>x.id===view.mzs),bl=mzBlock(ctx),txt=$('#mznt').value.trim();if(!s||!bl)return true;
+    if(!txt&&!view.img){toast('Schrijf een notitie of kies een foto');return true}
+    t.disabled=true;let foto=null;
+    try{if(view.img){foto=`${ctx.klas.id}/${s.id}/${crypto.randomUUID()}.jpg`;await q(sb.storage.from('fotos').upload(foto,view.img,{contentType:'image/jpeg'}))}
+      await q(sb.from('notities').insert({klas_id:ctx.klas.id,lid_id:s.id,blok_id:bl.id,tekst:txt,foto,door_rol:lkr()?'lkr':'mm',door_naam:lkr()?ctx.klas.lkr_naam:'Machineman'}))}
+    catch(e){t.disabled=false;return true}
+    view.img=null;view.mznt='';await mzReload('Notitie opgeslagen');return true}
+  if(d.mren){const v=(document.querySelector(`[data-mnaam="${d.mren}"]`)||{}).value||'';if(!v.trim()){toast('Geef een naam');return true}await q(sb.from('machines').update({naam:v.trim()}).eq('id',d.mren));await mzReload('Naam opgeslagen');return true}
+  if(d.mtog){const m=MACH.find(x=>x.id===d.mtog);await q(sb.from('machines').update({actief:!m.actief}).eq('id',d.mtog));await mzReload(m.actief?'Machine verborgen':'Machine terug zichtbaar');return true}
+  if(t.id==='madd'){const v=$('#mnew').value.trim();if(!v){toast('Geef een naam');return true}if(MACH.some(m=>m.naam.toLowerCase()===v.toLowerCase())){toast('Die machine bestaat al');return true}
+    await q(sb.from('machines').insert({naam:v,volgorde:+d.mvolg||100,actief:true}));await mzReload('Machine toegevoegd');return true}
+  return false}
 
 /* ================= BACK-UP ================= */
 const CRC=(()=>{const t=new Uint32Array(256);for(let n=0;n<256;n++){let c=n;for(let k=0;k<8;k++)c=c&1?0xEDB88320^(c>>>1):c>>>1;t[n]=c>>>0}return t})();
@@ -763,8 +872,9 @@ async function backupKlas(btn){
       sel('notities',x=>x.eq('klas_id',kid).order('gemaakt')),sel('spoor',x=>x.eq('klas_id',kid).order('op')),
       q(sb.from('reflecties').select('*, leden!inner(klas_id)').eq('leden.klas_id',kid)),
       sel('materiaal',x=>x.eq('klas_id',kid).order('datum'))]);
+    let mach=[],msc=[];try{mach=await q(sb.from('machines').select('*'));const em=ld.map(l=>(l.email||'').toLowerCase());msc=em.length?await q(sb.from('machine_scores').select('*').in('lln_email',em).order('gemaakt')):[]}catch(e){}
     const strip=a=>a.map(r=>{const o={...r};delete o.blokken;delete o.evaluaties;delete o.leden;return o});
-    const ruw={app:'Praktijkagenda',versie:1,gemaakt:new Date().toISOString(),door:ME&&ME.email,klas:klas[0],onderdelen:on,leden:ld,blokken:bl,logboeken:strip(lb),evaluaties:ev,scores:strip(sc),eval_klaar:strip(ek),notities:nt,spoor:sp,reflecties:strip(rf),materiaal:mat};
+    const ruw={app:'Praktijkagenda',versie:1,gemaakt:new Date().toISOString(),door:ME&&ME.email,klas:klas[0],onderdelen:on,leden:ld,blokken:bl,logboeken:strip(lb),evaluaties:ev,scores:strip(sc),eval_klaar:strip(ek),notities:nt,spoor:sp,reflecties:strip(rf),materiaal:mat,machines:mach,machine_scores:msc};
     const LN=Object.fromEntries(ld.map(l=>[l.id,l.naam])),BD=Object.fromEntries(bl.map(b=>[b.id,b.datum])),ON=Object.fromEntries(on.map(o=>[o.nr,o.naam])),EV=Object.fromEntries(ev.map(e=>[e.id,e.nr]));
     const byN=(a,b)=>String(a[0]).localeCompare(String(b[0]))||String(a[1]).localeCompare(String(b[1]));
     const uren=i=>(i.hours||[]).map((h,k)=>`Lesuur ${k+1}: `+h.map(it=>(it.k==='b'?`${it.n} ${ON[it.n]||''}`:`eigen: ${it.t||''}`)+((i.n||1)>1&&i.ws?` (${i.ws[it.w]||''})`:'')).join('; ')).join('\n');
@@ -778,6 +888,7 @@ async function backupKlas(btn){
       {name:'Scores',rows:[['Leerling','Evaluatie','Nr','Onderdeel','Score','Toegevoegd'],...sc.map(r=>[LN[r.lid_id]||'?',EV[r.eval_id]??'',r.nr,r.nr===0?'Logboek':ON[r.nr]||'',r.score??'',r.toegevoegd?'ja':'']).sort((a,b)=>byN(a,b)||a[1]-b[1]||a[2]-b[2])]},
       {name:'Reflecties',rows:[['Leerling','Reflectie','Vraag 1','Vraag 2','Vraag 3','Ingediend'],...rf.map(r=>{const a=(r.inhoud&&r.inhoud.a)||[];return[LN[r.lid_id]||'?',r.nr,a[0]||'',a[1]||'',a[2]||'',dts(r.ingediend)]}).sort(byN)]},
       {name:'Werkplaatsnotities',rows:[['Leerling','Datum blok','Gemaakt','Notitie','Foto']]},
+      {name:'Machines',rows:[['Leerling','Machine','Score','Datum','Klas','Door','Opmerking'],...msc.map(x=>[x.lln_naam,(mach.find(m=>m.id===x.machine_id)||{}).naam||'',x.score,dts(x.gemaakt),x.klas_naam,x.door_naam,x.opmerking]).sort(byN)]},
       {name:'Materiaal',rows:[MATKOP,...mat.map(matRij)]},
       {name:'Wijzigingen',rows:[['Wanneer','Wat'],...sp.map(x=>[dts(x.op),x.tekst])]}];
     const files=[],nts=sheets[7].rows,tel={};
@@ -1021,7 +1132,7 @@ function report(sid){
   const bl=blocksSorted().filter(b=>b.date>=x.since&&(!x.left||b.date<=x.left));
   const dws=[...new Set(bl.map(b=>b.dw))];
   const evs=S.evals.slice();
-  const noteP=bid=>{const nt=S.notes.filter(n=>n.sid===sid&&n.bid===bid);return nt.length?`<div class="r-notes"><b>Notities leerkracht</b>${nt.map(n=>`<div class="r-note">${stamp(n.at)}${n.txt?' · '+esc(n.txt):''}${n.foto&&URLS[n.foto]?`<br><img src="${esc(URLS[n.foto])}" alt="Foto van werkstuk">`:''}</div>`).join('')}</div>`:''};
+  const noteP=bid=>{const nt=S.notes.filter(n=>n.sid===sid&&n.bid===bid);return nt.length?`<div class="r-notes"><b>Notities</b>${nt.map(n=>`<div class="r-note">${stamp(n.at)}${noteBy(n)?' · '+esc(noteBy(n)):''}${n.txt?' · '+esc(n.txt):''}${n.foto&&URLS[n.foto]?`<br><img src="${esc(URLS[n.foto])}" alt="Foto van werkstuk">`:''}</div>`).join('')}</div>`:''};
   const blk=b=>{const e=E(b.id,sid);let[c,t]=status(b,sid);if(t.startsWith('Te laat · nog'))t='Niet ingevuld';
     const head=`<div class="r-b"><b>${dag(b.date)} ${fd(b.date)}</b> · ${b.h} uur · <span class="${c}">${t}</span>${e&&e.submitted?` · ingediend ${stamp(e.at)}`:''}</div>`;
     if(!e||!e.submitted)return`<div class="r-blk">${head}${noteP(b.id)}</div>`;
@@ -1054,6 +1165,7 @@ async function printReports(ids){
 
 /* ================= scherm opbouwen ================= */
 function header(){
+  if(CUR&&CUR.kind==='mm'){$('#ttl').textContent='MACHINEZAAL';$('#sub').textContent='Houtafdeling';$('#whoName').textContent='✓ Machineman';$('#kzK').textContent=MZ?'✓ Klas: '+MZ.klas.naam:'';$('#kzJ').textContent=MZ?'✓ Schooljaar: '+MZ.klas.schooljaar:'';$('#kzP').textContent='';return}
   if(CUR&&CUR.kind==='ta'){$('#ttl').textContent='MATERIAAL';$('#sub').textContent='Houtafdeling';$('#whoName').textContent='✓ Technisch adviseur';$('#kzK').textContent='✓ Overzicht per klant';$('#kzJ').textContent='';$('#kzP').textContent='';return}
   $('#ttl').textContent=!S?'PRAKTIJKAGENDA':lkr()?'PRAKTIJKAGENDA':'MIJN PRAKTIJKAGENDA';
   $('#sub').textContent='Leerkracht: '+(S?S.cfg.lkr:'');
@@ -1067,6 +1179,7 @@ function render(){
   $('#topbar').hidden=false;$('#me').textContent=ME.email;
   header();
   if(CUR&&CUR.kind==='ta')return taView();
+  if(CUR&&CUR.kind==='mm')return mmView();
   if(!CUR||!S){$('#app').innerHTML=ISLKR?`<p>Je bent ingelogd als <b>${esc(ME.email)}</b>.</p>`+newKlasForm(!KL.length):`<div class="panel" style="max-width:620px;margin:20px auto"><h3 style="font-size:22px">Je staat nog in geen enkele klas</h3><p>Je bent ingelogd als <b>${esc(ME.email)}</b>. Vraag je leerkracht om je met precies dit e-mailadres aan de klas toe te voegen.</p></div>`;return}
   if(lkr())tView();else view.mat?matFormView():view.r?reflView():view.b?editor():sList();
 }
@@ -1097,6 +1210,7 @@ document.addEventListener('click',async ev=>{
   const t=ev.target.closest('button,.chip');if(!t)return;
   const d=t.dataset;
   try{
+  if((CUR&&(CUR.kind==='mm'||CUR.kind==='lkr'))&&S&&(d.mzt||d.mzs||d.msc||d.msdel||d.mzndel||d.mren||d.mtog||['mzsave','madd'].includes(t.id))){if(await mzClick(t,d))return}
   if(t.id==='logout'){await sb.auth.signOut();ME=null;S=null;CUR=null;render();return}
   if(t.id==='refresh'){busy('Vernieuwen…');await loadRoles();await loadKlas();render();return}
   if(t.id==='ynew'){
@@ -1255,7 +1369,11 @@ document.addEventListener('change',async ev=>{
   if(t.id==='dw'){S.dw=t.value;header();try{await q(sb.from('klassen').update({dw:t.value}).eq('id',K.id));K.dw=t.value}catch(x){}return}
   if(t.id==='addb'&&t.value){const ev2=curEv(),sid=curSid(),n=+t.value,sc=scOf(ev2,sid);sc.added.push(n);render();
     try{await q(sb.from('scores').upsert({eval_id:ev2.id,lid_id:sid,nr:n,score:null,toegevoegd:true},{onConflict:'eval_id,lid_id,nr'}))}catch(x){}return}
-  if(t.id==='nimg'&&t.files[0]){const r=new FileReader();r.onload=()=>{const im=new Image();im.onload=()=>{const k=Math.min(1,1280/Math.max(im.width,im.height));const c=document.createElement('canvas');c.width=im.width*k;c.height=im.height*k;c.getContext('2d').drawImage(im,0,0,c.width,c.height);c.toBlob(bl=>{view.img=bl},'image/jpeg',.75)};im.src=r.result};r.readAsDataURL(t.files[0]);return}
+  if(t.id==='mzk'){busy('Laden…');view.mzs=null;view.mzb=null;await loadMZ(t.value);render();return}
+  if(t.id==='mzb'){view.mzb=t.value;render();return}
+  if(t.id==='mznt'){view.mznt=t.value;return}
+  if(t.id==='mzop'){view.mzop=t.value;return}
+  if((t.id==='nimg'||t.id==='mzimg')&&t.files[0]){const r=new FileReader();r.onload=()=>{const im=new Image();im.onload=()=>{const k=Math.min(1,1280/Math.max(im.width,im.height));const c=document.createElement('canvas');c.width=im.width*k;c.height=im.height*k;c.getContext('2d').drawImage(im,0,0,c.width,c.height);c.toBlob(bl=>{view.img=bl},'image/jpeg',.75)};im.src=r.result};r.readAsDataURL(t.files[0]);return}
   if(!e)return;
   if(t.name==='att'){e.att=t.value;saveE();render()}
   if(t.name==='n'){const n=+t.value;e.n=n;e.ws=Array.from({length:n},(_,i)=>e.ws[i]||'');e.hours.forEach(h=>h.forEach(it=>{if(it.w>=n)it.w=0}));saveE();render()}
