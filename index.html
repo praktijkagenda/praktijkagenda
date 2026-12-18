@@ -290,10 +290,11 @@ async function loadRoles(){
   const em=(ME.email||'').toLowerCase();
   ISLKR=(await q(sb.from('leerkrachten').select('email'))).length>0;
   try{ISTA=(await q(sb.from('ta').select('email'))).length>0}catch(e){ISTA=false}
+  let TK={};if(ISLKR){try{(await q(sb.from('materiaal').select('klas_id').eq('status','te_keuren'))).forEach(r=>TK[r.klas_id]=(TK[r.klas_id]||0)+1)}catch(e){}}
   KL=await q(sb.from('klassen').select('*').order('gemaakt'));
   const ld=await q(sb.from('leden').select('*').ilike('email',em));
   MEMB=ld.filter(l=>l.email.toLowerCase()===em&&!l.vertrokken).map(l=>({lid:l,klas:KL.find(k=>k.id===l.klas_id)})).filter(m=>m.klas);
-  const opts=[...KL.filter(k=>k.lkr===ME.id).map(k=>({kind:'lkr',id:k.id,klas:k,label:`Leerkracht · ${k.naam} (${k.graad||3}de graad) · ${k.schooljaar}`})),
+  const opts=[...KL.filter(k=>k.lkr===ME.id).map(k=>({kind:'lkr',id:k.id,klas:k,label:`Leerkracht · ${k.naam} (${k.graad||3}de graad) · ${k.schooljaar}${TK[k.id]?` · ${TK[k.id]} materiaal te keuren`:''}`})),
               ...MEMB.map(m=>({kind:'lln',id:m.lid.id,klas:m.klas,lid:m.lid,label:`Leerling · ${m.klas.naam} · ${m.klas.schooljaar}`})),
               ...(ISTA?[{kind:'ta',id:'ta',label:'Technisch adviseur · materiaal'}]:[])];
   let saved='';try{saved=localStorage.getItem('pa-keuze')||''}catch(e){}
@@ -565,7 +566,8 @@ function tView(){
   if(tab==='set')body=tSet();
   if(tab==='arch')body=tArch();
   if(tab==='mat')body=view.mat?matForm():tMat();
-  $('#app').innerHTML=`<div class="tabs">${TABS.map(([k,l])=>`<button data-tab="${k}" class="${k===tab?'on':''}">${l}</button>`).join('')}</div>${body}`;
+  const ntk=MAT.filter(m=>m.status==='te_keuren').length;
+  $('#app').innerHTML=(ntk&&tab!=='mat'?`<div class="alert"><strong>${ntk} materiaallijn${ntk>1?'en':''} te keuren</strong><span>Leerlingen hebben materiaal ingegeven.</span><button data-tab="mat">Bekijken</button></div>`:'')+`<div class="tabs">${TABS.map(([k,l])=>`<button data-tab="${k}" class="${k===tab?'on':''}">${l}${k==='mat'&&ntk?` (${ntk})`:''}</button>`).join('')}</div>${body}`;
 }
 function monday(s){const d=pd(s);const k=(d.getDay()+6)%7;d.setDate(d.getDate()-k);return iso(d)}
 function weekDates(wk){return[0,1,2,3,4].map(i=>{const d=pd(wk);d.setDate(d.getDate()+i);return iso(d)})}
@@ -993,6 +995,8 @@ document.addEventListener('click',async ev=>{
     const rows=[];for(const l of lines){const[n,em]=l.split(';').map(x=>(x||'').trim());if(!n||!em||!em.includes('@')){$('#yerr').textContent='Elke lijn moet zo zijn: Familienaam Voornaam ; e-mailadres. Fout bij: '+l;return}rows.push({naam:n,email:em.toLowerCase()})}
     const naam=$('#yk').value.trim();if(!naam){$('#yerr').textContent='Vul de klas in.';return}
     const graad=$('#yg').value;if(!graad){$('#yerr').textContent='Kies de graad: daarvan hangt de lijst met bewerkingen af.';return}
+    if(KL.some(k=>k.lkr===ME.id&&k.naam.trim().toLowerCase()===naam.toLowerCase()&&k.schooljaar===$('#yj').value)){$('#yerr').textContent='Je hebt al een klas met die naam in dit schooljaar.';return}
+    if(t.disabled)return;t.disabled=true;t.textContent='Bezig…';
     const j=$('#yj').value;let st=j.slice(0,4)+'-09-01';if(today()<st)st=today();
     const k=await q(sb.from('klassen').insert({naam,schooljaar:j,graad,lkr_naam:$('#yl').value.trim(),dw:'DW1'}).select().single());
     if(rows.length)await q(sb.from('leden').insert(rows.map(r=>({...r,klas_id:k.id,sinds:st}))));
