@@ -23,6 +23,8 @@ jobs:
           done
           echo "Database antwoordt niet (misschien gepauzeerd)"; exit 1
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
       - name: Project actief houden
         run: |
           last=$(git log -1 --format=%ct -- wakker.txt 2>/dev/null || echo 0); last=${last:-0}
