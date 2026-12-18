@@ -727,7 +727,10 @@ const MST={te_keuren:['p-today','Te keuren'],goedgekeurd:['p-ok','Goedgekeurd'],
 const TST={open:['p-today','Te factureren'],gefactureerd:['p-wait','Gefactureerd'],betaald:['p-ok','Betaald'],afgehandeld:['p-ok','Afgehandeld (geen factuur)']};
 const num=x=>x==null||x===''?'':String(x).replace('.',',');
 const afm=m=>[m.lengte,m.breedte,m.dikte].some(v=>v!=null&&v!=='')?[m.lengte,m.breedte,m.dikte].map(v=>v==null||v===''?'–':num(v)).join(' × ')+' mm':'';
-const actKlanten=()=>KLANTEN.filter(k=>k.soort==='klant'&&k.actief);
+const curYear=()=>{const d=new Date(),y=d.getFullYear();return d.getMonth()>=7?`${y}-${y+1}`:`${y-1}-${y}`};
+const jaarK=()=>K&&K.schooljaar?K.schooljaar:curYear();
+const actKlanten=()=>KLANTEN.filter(k=>k.soort==='klant'&&k.actief&&(!k.schooljaar||k.schooljaar===jaarK()));
+const taJaar=()=>view.ty||curYear();
 function voorTxt(m){return m.voor_soort==='school'?'School':m.voor_soort==='leerling'?(m.voor_naam||'leerling')+' (leerling)':m.voor_naam||'klant'}
 function matRow(m,acts){const[c,t]=MST[m.status]||['',''];
   return`<tr><td>${fd(m.datum)}</td><td>${esc(voorTxt(m))}</td><td><b>${esc(m.materiaal)}</b><br><small class="meta">${esc(m.categorie)}${m.omschrijving?' · '+esc(m.omschrijving):''}${m.kleur?' · '+esc(m.kleur):''}</small></td><td>${afm(m)}</td><td>${num(m.aantal)} ${esc(m.eenheid)}</td><td><span class="pill ${c}">${t}</span>${m.status==='afgekeurd'&&m.reden_afkeur?`<br><small>${esc(m.reden_afkeur)}</small>`:''}</td><td>${acts||''}</td></tr>`}
@@ -773,13 +776,13 @@ function readMatForm(){
 }
 function tMat(){
   const tk=MAT.filter(m=>m.status==='te_keuren');
-  const kl=KLANTEN.filter(k=>k.soort==='klant');
+  const kl=KLANTEN.filter(k=>k.soort==='klant'&&(!k.schooljaar||k.schooljaar===jaarK()));
   return`<div class="acts" style="margin-bottom:16px"><button class="pri" data-matnew="1">+ Materiaal ingeven</button></div>
   <div class="panel"><div class="top" style="margin:0"><h3 style="font-size:22px">Te keuren (${tk.length})</h3>${tk.length>1?'<button id="mall">Alles goedkeuren</button>':''}</div>
   ${tk.length?`<div class="scroll"><table class="grid stack">${MHEAD}<tbody>${tk.map(m=>matRow(m,`<button data-mok="${m.id}" class="pri" style="min-height:36px">Goedkeuren</button> <button class="x" data-matedit="${m.id}" aria-label="Aanpassen">✎</button> <button data-mno="${m.id}" style="min-height:36px">Afkeuren</button>${view.mno===m.id?`<div class="row" style="margin-top:6px"><input id="mreden" placeholder="Reden (optioneel)"><button data-mnook="${m.id}">Bevestigen</button></div>`:''}<br><small class="meta">door ${esc(m.lid_naam)}</small>`)).join('')}</tbody></table></div>`:'<p class="hint">Niets te keuren.</p>'}</div>
   <h3 class="sec">Alle materiaal van deze klas</h3>
   ${MAT.length?`<div class="scroll"><table class="grid stack">${MHEAD}<tbody>${MAT.map(m=>matRow(m,`<button class="x" data-matedit="${m.id}" aria-label="Aanpassen">✎</button> <button class="x" data-matdel="${m.id}" aria-label="Verwijderen">${view.mdel===m.id?'Zeker?':'✕'}</button><br><small class="meta">door ${esc(m.door_naam)}</small>`)).join('')}</tbody></table></div>`:'<p class="hint">Nog geen materiaal ingegeven.</p>'}
-  <h3 class="sec">Klanten van de houtafdeling</h3>
+  <h3 class="sec">Klanten van de houtafdeling · ${esc(jaarK())}</h3>
   <p class="hint">Iedereen ziet alleen de naam. De technisch adviseur vult de verdere gegevens aan.</p>
   <div class="row"><label>Nieuwe klant<input id="mnk" placeholder="Naam van de klant"></label><button id="mnkadd">Klant aanmaken</button></div>
   <p style="margin-top:10px">${kl.filter(k=>k.actief).map(k=>`<span class="pill p-wait" style="margin:2px">${esc(k.naam)}</span>`).join(' ')||'<span class="hint">Nog geen klanten.</span>'}</p>`;
@@ -793,12 +796,15 @@ async function loadTA(){
 }
 function grpKey(m){return m.voor_soort==='leerling'?'L:'+m.voor_lid:'K:'+m.klant_id}
 function grpLabel(m){return m.voor_soort==='leerling'?`${m.voor_naam} · leerling ${m.klas_naam}`:m.voor_soort==='school'?'School':m.voor_naam}
-function taFiltered(){const f=view.tf||'open',z=(view.tq||'').toLowerCase();
-  return MAT.filter(m=>(f==='alle'||m.ta_status===f)&&(!z||[m.voor_naam,m.materiaal,m.omschrijving,m.klas_naam,m.lkr_naam,m.lid_naam,m.factuurnr].join(' ').toLowerCase().includes(z)))}
+function taFiltered(){const f=view.tf||'open',z=(view.tq||'').toLowerCase(),j=taJaar();
+  return MAT.filter(m=>(j==='alle'||m.schooljaar===j)&&(f==='alle'||m.ta_status===f)&&(!z||[m.voor_naam,m.materiaal,m.omschrijving,m.klas_naam,m.lkr_naam,m.lid_naam,m.factuurnr].join(' ').toLowerCase().includes(z)))}
 function taView(){
   const tab=S.tab||'open';
-  const T=[['open','Overzicht per klant'],['klanten','Klanten']];
-  $('#app').innerHTML=`<div class="tabs">${T.map(([k,l])=>`<button data-tatab="${k}" class="${k===tab?'on':''}">${l}</button>`).join('')}</div>${tab==='open'?taOpen():taKlanten()}`;
+  const T=[['open','Overzicht per klant'],['klanten','Klanten'],['jaar','Schooljaar afsluiten']];
+  const yrs=[...new Set([curYear(),...MAT.map(m=>m.schooljaar),...KLANTEN.map(k=>k.schooljaar)].filter(Boolean))].sort().reverse();
+  const j=taJaar();
+  $('#app').innerHTML=`<div class="row" style="margin-bottom:12px"><span style="font-weight:700">Schooljaar</span>${yrs.map(y=>`<button data-ty="${y}" class="${y===j?'pri':''}" style="min-height:38px">${y}</button>`).join('')}<button data-ty="alle" class="${j==='alle'?'pri':''}" style="min-height:38px">Alle jaren</button></div>
+  <div class="tabs">${T.map(([k,l])=>`<button data-tatab="${k}" class="${k===tab?'on':''}">${l}</button>`).join('')}</div>${tab==='open'?taOpen():tab==='klanten'?taKlanten():taJaarView()}`;
 }
 function taOpen(){
   const rows=taFiltered();const g=new Map();rows.forEach(m=>{const k=grpKey(m);if(!g.has(k))g.set(k,{label:grpLabel(m),m0:m,lines:[]});g.get(k).lines.push(m)});
@@ -819,7 +825,8 @@ function taOpen(){
   <button class="pri" id="tapply">Toepassen</button></div></div>`:''}`;
 }
 function taKlanten(){
-  const kl=KLANTEN.slice().sort((a,b)=>(b.soort==='school')-(a.soort==='school')||a.naam.localeCompare(b.naam));
+  const j=taJaar();
+  const kl=KLANTEN.filter(k=>k.soort==='school'||j==='alle'||k.schooljaar===j).sort((a,b)=>(b.soort==='school')-(a.soort==='school')||a.naam.localeCompare(b.naam));
   const ed=view.tk&&KLANTEN.find(k=>k.id===view.tk);const d=ed?(KDET[ed.id]||{}):{};
   const cnt=id=>MAT.filter(m=>m.klant_id===id&&m.ta_status==='open').length;
   return`<div class="row" style="margin-bottom:14px"><label>Nieuwe klant<input id="mnk" placeholder="Naam van de klant"></label><button id="mnkadd">Klant aanmaken</button></div>
@@ -828,10 +835,25 @@ function taKlanten(){
    ${ed.soort==='klant'?`<label class="field"><span>Naam</span><input id="kdnaam" value="${esc(ed.naam)}"></label>`:''}
    <div class="acts" style="margin-top:12px"><button class="pri" id="kdsave">Opslaan</button><button id="kdclose">Sluiten</button></div></div>`:''}
   <table class="grid stack"><thead><tr><th>Klant</th><th>Te factureren</th><th>Status</th><th></th></tr></thead><tbody>
-  ${kl.map(k=>`<tr><td><b>${esc(k.naam)}</b>${k.soort==='school'?' <small class="meta">(vast)</small>':''}${KDET[k.id]&&KDET[k.id].adres?`<br><small class="meta">${esc(KDET[k.id].adres)}</small>`:''}</td><td>${cnt(k.id)}</td>
+  ${kl.map(k=>`<tr><td><b>${esc(k.naam)}</b>${k.soort==='school'?' <small class="meta">(vast)</small>':j==='alle'?` <small class="meta">${esc(k.schooljaar||'')}</small>`:''}${KDET[k.id]&&KDET[k.id].adres?`<br><small class="meta">${esc(KDET[k.id].adres)}</small>`:''}</td><td>${cnt(k.id)}</td>
   <td>${k.actief?'<span class="pill p-ok">actief</span>':'<span class="pill p-wait">afgesloten</span>'}</td>
   <td><button data-tk="${k.id}" style="min-height:36px">Gegevens</button> ${k.soort==='klant'?`<button data-tact="${k.id}" style="min-height:36px">${k.actief?'Afsluiten':'Heropenen'}</button>`:''}</td></tr>`).join('')}
   </tbody></table><p class="hint">Een afgesloten klant kan niet meer gekozen worden bij het ingeven van materiaal. Alle gegevens blijven bewaard.</p>`;
+}
+
+function taJaarView(){
+  const j=taJaar();
+  if(j==='alle')return'<p class="hint">Kies bovenaan een schooljaar om het af te sluiten.</p>';
+  const L=MAT.filter(m=>m.schooljaar===j),open=L.filter(m=>m.ta_status==='open'||m.ta_status==='gefactureerd').length;
+  const nk=KLANTEN.filter(k=>k.soort==='klant'&&k.schooljaar===j).length;
+  const st=view.wis===j?view.wisStap||0:0;
+  const lbl=['Schooljaar '+j+' wissen',`Zeker? ${L.length} materiaallijnen en ${nk} klanten worden gewist`,'Laatste bevestiging: alles van '+j+' definitief wissen'];
+  return`<div class="panel"><h3 style="font-size:22px">Schooljaar ${esc(j)} afsluiten</h3>
+  <table class="grid" style="max-width:520px;margin-top:10px"><tr><th>Materiaallijnen</th><td>${L.length}</td></tr><tr><th>Nog niet afgehandeld (te factureren of niet betaald)</th><td><b style="color:${open?'var(--bad)':'var(--ok)'}">${open}</b></td></tr><tr><th>Klanten van dit schooljaar</th><td>${nk}</td></tr></table>
+  ${open?`<div class="alert" style="margin-top:14px"><strong>Let op: ${open} lijn${open>1?'en zijn':' is'} nog niet afgehandeld.</strong><span>Na het wissen zijn ze definitief weg.</span></div>`:'<p class="hint" style="margin-top:12px">Alles is afgehandeld.</p>'}
+  <p><b>Maak eerst een export</b> voor de boekhouding: ga naar Overzicht per klant, kies <i>Alles</i> en klik op Export naar Excel en Pdf.</p>
+  <p class="hint">Bij het wissen verdwijnt al het materiaal van ${esc(j)}, samen met de klanten van dat jaar en hun gegevens. De klant "School" blijft bestaan. Dit kan niet ongedaan gemaakt worden.</p>
+  <button id="wis" style="margin-top:8px;border-color:var(--bad);color:${st?'#fff':'var(--bad)'};background:${st?'var(--bad)':'var(--card)'};font-weight:700">${esc(lbl[st])}</button>${st?' <button id="wisstop">Annuleren</button>':''}</div>`;
 }
 function csvCell(v){v=v==null?'':String(v);return/[;"\n]/.test(v)?'"'+v.replace(/"/g,'""')+'"':v}
 function taCsv(){
@@ -1003,15 +1025,23 @@ document.addEventListener('click',async ev=>{
     try{localStorage.setItem('pa-keuze','lkr:'+k.id)}catch(e){}
     busy('Klas aanmaken…');S=null;await loadRoles();await loadKlas();render();toast('Klas aangemaakt');return}
   /* materiaal */
-  if(d.tatab){S.tab=d.tatab;view.tk=null;render();return}
+  if(d.tatab){S.tab=d.tatab;view.tk=null;view.wis=null;render();return}
+  if(d.ty){view.ty=d.ty;view.tk=null;view.wis=null;render();return}
+  if(t.id==='wisstop'){view.wis=null;view.wisStap=0;render();return}
+  if(t.id==='wis'){const j=taJaar();if(view.wis!==j){view.wis=j;view.wisStap=1;render();return}
+    if(view.wisStap<2){view.wisStap++;render();return}
+    t.disabled=true;const r=await sb.rpc('wis_schooljaar',{p_jaar:j});
+    if(r.error){toast('Wissen mislukt: '+r.error.message);t.disabled=false;return}
+    view.wis=null;view.wisStap=0;await loadTA();render();toast(`Gewist: ${r.data.materiaal} materiaallijnen en ${r.data.klanten} klanten`);return}
   if(d.matnew){view.mat={};view.mdel=null;render();scrollTo(0,0);return}
   if(d.matedit){view.mat={id:d.matedit};render();scrollTo(0,0);return}
   if(t.id==='matback'){view.mat=null;render();return}
   if(d.matdel){if(view.mdel!==d.matdel){view.mdel=d.matdel;render();return}view.mdel=null;await q(sb.from('materiaal').delete().eq('id',d.matdel));await reload('Verwijderd');return}
   if(t.id==='mnkadd'){const n=$('#mnk').value.trim();if(!n){toast('Vul de naam van de klant in');return}
-    if(KLANTEN.some(k=>k.naam.toLowerCase()===n.toLowerCase())){toast('Die klant bestaat al');return}
+    const jr=CUR.kind==='ta'?(taJaar()==='alle'?curYear():taJaar()):jaarK();
+    if(KLANTEN.some(k=>k.naam.toLowerCase()===n.toLowerCase()&&(k.schooljaar||'')===jr)){toast('Die klant bestaat al in '+jr);return}
     const dr=view.mat&&!view.mat.id?readMatForm():null;
-    const k=await q(sb.from('klanten').insert({naam:n}).select().single());KLANTEN.push(k);
+    const k=await q(sb.from('klanten').insert({naam:n,schooljaar:jr}).select().single());KLANTEN.push(k);
     if(dr){view.mat.draft={...dr,voor_soort:'klant',klant_id:k.id}}
     toast('Klant aangemaakt');if(CUR.kind==='ta'){await loadTA()}render();return}
   if(t.id==='msave'){const f=readMatForm();const err=$('#merr');
@@ -1164,7 +1194,6 @@ window.addEventListener('beforeunload',()=>{if(saveT){saveE(true)}});
 
 start();
 }
-
 </script>
 </body>
 </html>
